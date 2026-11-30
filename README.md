@@ -48,7 +48,7 @@ Where **ZeroPlatform (.NET)** governs Desktop HMI, Distributed SCADA, High-Level
 
 ---
 
-## 📦 Crates Overview (22 Crates)
+## 📦 Crates Overview (35 Crates)
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
@@ -74,6 +74,19 @@ Where **ZeroPlatform (.NET)** governs Desktop HMI, Distributed SCADA, High-Level
 | **[`zero-input`](crates/zero-input)** | Synthetic input injection, USB HID scancode maps, `SafetyGuard` anti-stuck key state machine, loop-free clipboard | Remote control, teleoperation, gaming input |
 | **[`zero-tunnel`](crates/zero-tunnel)** | Low-latency multiplexed UDP protocol (`ZProto`), RFC 8489 STUN client, NAT classifier, ChaCha20 E2EE, jitter buffer | Peer-to-peer transport, NAT traversal, mesh tunnels |
 | **[`zero-zconn`](crates/zero-zconn)** | Sovereign Remote Desktop host daemon, client engine, quality presets, and ZeroPlatform (.NET C#) C-FFI bindings | ZConn Remote Desktop, Teleoperation, HMI streaming |
+| **[`zero-tensor`](crates/zero-tensor)** | Native compute substrate & microkernel acceleration (AVX2/FMA GEMM, FlashAttention, Quantized GEMV) | Edge LLM inference, high-speed numeric kernels |
+| **[`zero-photo`](crates/zero-photo)** | Computational photography, film simulations, tone curves, and real-time visual RAW filters | Desktop photo workflows, RAW pipelines |
+| **[`zero-d4`](crates/zero-d4)** | Hardware Abstraction Layer (HAL) and DryOS RTOS bindings for Canon DIGIC 4 / 5D Mark II | Embedded camera firmware research |
+| **[`zero-simd`](crates/zero-simd)** | Hardware-intrinsic SIMD microkernels, fast math, activations, and quantization routines (`#![no_std]` capable) | Vectorized math across edge & desktop crates |
+| **[`zero-compute`](crates/zero-compute)** | High-performance compute substrate, cache-aware schedulers, and device runtime | Compute orchestration, parallel execution |
+| **[`zero-compute-ffi`](crates/zero-compute-ffi)** | Universal C-ABI export gateway and native dynamic library generator for ZeroUniverse Compute Substrate | .NET / Python / C native interop |
+| **[`zero-graphics-ffi`](crates/zero-graphics-ffi)** | High-performance SIMD C-ABI Graphics, Vision, SDF, and LTTB downsampling kernels | ZeroGraphics (.NET / WPF) acceleration |
+| **[`zero-gateway`](crates/zero-gateway)** | Ultra-high-throughput, sub-millisecond API Gateway & L7 reverse proxy | Edge routing, high-concurrency HTTP/API ingress |
+| **[`zero-image`](crates/zero-image)** | Pure-Rust multi-format image decoding (36+ formats + RAW preview), EXIF, SIMD histogram/swizzle, thumbnailing, natural sorting, and LRU cache | Desktop image viewers, ZView native engine |
+| **[`zero-image-ffi`](crates/zero-image-ffi)** | Cross-platform C-ABI FFI bridge (`zi_*`) exposing `zero-image` (`zero_image.dll`) | .NET P/Invoke (`ZView`), C/C++ hosts |
+| **[`zero-ui-core`](crates/zero-ui-core)** | Headless retained-arena UI tree, Flexbox/Grid layout (`taffy`), Living Slate design tokens, viewport culling, and reverse hit-testing | Desktop UI layout & headless tests |
+| **[`zero-ui-render`](crates/zero-ui-render)** | `wgpu` instanced SDF rounded-rect renderer, cached `cosmic-text` glyph atlas, and direct BGRA GPU texture uploader | Cross-platform GPU UI rendering |
+| **[`zero-ui`](crates/zero-ui)** | Sovereign cross-platform Rust desktop UI framework (`winit` + `wgpu` SDF + `taffy` + `cosmic-text` + `zero-image`) with 25+ controls and virtual data grids | Native desktop applications, ZView Mini |
 
 ---
 
@@ -144,7 +157,7 @@ let mut builder = FastCgiRequestBuilder::new(1, &mut stream_buf);
 let written = builder.build_request("GET", "/index.php", &[], &[]).unwrap();
 ```
 
-### 4. Sovereign Remote Desktop Streaming (`zero-zconn`)
+### 5. Sovereign Remote Desktop Streaming (`zero-zconn`)
 
 ```rust
 use zero_zconn::{ZConnHost, ZConnClient, HostConfig, ClientConfig};
@@ -168,6 +181,126 @@ for pkt in &packets {
 }
 let display_pixels = client.render_surface(); // Direct D3D11 / WPF shared texture
 ```
+
+### 6. High-Speed Multi-Format Image Decoding & Histogram (`zero-image`)
+
+```rust
+use std::path::Path;
+use zero_image::{decode_file, is_supported_extension};
+
+let path = Path::new("sample.png");
+if is_supported_extension("png") {
+    // Single-pass decode -> BGRA32 buffer + EXIF orientation + 256-bin luminance histogram
+    let decoded = decode_file(path, true, true).expect("Decoded image");
+    println!(
+        "{}x{} decoded in {:.2} ms ({})",
+        decoded.buffer.width,
+        decoded.buffer.height,
+        decoded.metadata.decode_latency_ms,
+        decoded.metadata.decoder_name,
+    );
+    if let Some(hist) = decoded.histogram {
+        println!("Mean Luma: {:.1}", hist.mean_luma);
+    }
+}
+```
+
+### 7. Sovereign GPU Desktop UI with Partial-Style Views (`zero-ui`)
+
+`ZeroUI` uses a declarative Flutter-style parent–child builder backed by a flat retained arena (`taffy`), cached `cosmic-text` shaping, and 2-call instanced `wgpu` SDF rendering. Large screens split cleanly across files using standard Rust multiple `impl` blocks:
+
+```rust
+use zero_ui::{
+    col, row, run, text, z_button_primary, z_card, z_kpi_card, z_table_row, z_virtual_table,
+    AppEvent, Element, StatusTone, TableColumn, UiContext, ZApplication,
+};
+
+struct DashboardApp {
+    scroll_row: usize,
+    active_count: usize,
+}
+
+impl ZApplication for DashboardApp {
+    fn update(&mut self, event: AppEvent, _ctx: &mut UiContext) {
+        if let AppEvent::Click(1) = event {
+            self.scroll_row += 10;
+        }
+    }
+
+    fn view(&self, ctx: &UiContext) -> Element {
+        let t = &ctx.theme;
+        col()
+            .fill()
+            .p(14.0)
+            .gap(12.0)
+            .bg(t.bg_primary)
+            .child(self.view_header(ctx)) // Partial-style view method from another module/file
+            .child(
+                z_card(Some("Production Metrics"), Some("Live GPU Dashboard"), t)
+                    .child(z_kpi_card("Throughput", "12,480/s", "+8.2%", StatusTone::Success, t))
+                    .child(z_virtual_table(
+                        &[
+                            TableColumn { title: "SKU", width: Some(110.0), mono: true },
+                            TableColumn { title: "Item", width: None, mono: false },
+                        ],
+                        10_000,
+                        self.scroll_row,
+                        20,
+                        26.0,
+                        t,
+                        |idx, striped| {
+                            z_table_row(
+                                &[("SKU-0001", Some(110.0), true), ("ZeroDrive Servo", None, false)],
+                                idx == self.scroll_row,
+                                striped,
+                                26.0,
+                                Some(1000 + idx as u64),
+                                t,
+                            )
+                        },
+                    )),
+            )
+    }
+}
+
+impl DashboardApp {
+    fn view_header(&self, ctx: &UiContext) -> Element {
+        row()
+            .w_full()
+            .justify_between()
+            .items_center()
+            .child(text(format!("Active Lines: {}", self.active_count)).bold().color(ctx.theme.text_primary))
+            .child(z_button_primary("Next Page", 1, &ctx.theme))
+    }
+}
+```
+
+---
+
+## 🧪 Runnable Examples & Benchmarks
+
+All desktop UI examples and benchmarks live inside [`crates/zero-ui/examples`](crates/zero-ui/examples) and [`benchmarks/`](benchmarks):
+
+| Example | Purpose | Run Command | Headless Smoke Test |
+| --- | --- | --- | --- |
+| **`zview_mini`** | Native GPU image viewer (`zero-image` + EXIF + 48-bar histogram + Dark/Light theme + partial views across 6 files) | `cargo run --release -p zero-ui --example zview_mini -- path/to/image.png` | `cargo run --release -p zero-ui --example zview_mini -- --smoke-test path/to/image.png` |
+| **`control_gallery`** | Interactive showcase of 25+ controls, live search filter, Dark/Light theme, 4-State Matrix, and 10,000-row Virtual DataGrid | `cargo run --release -p zero-ui --example control_gallery` | `cargo run --release -p zero-ui --example control_gallery -- --smoke-test` |
+| **`bench_zeroui`** | Uncapped (`Immediate` present mode) GPU benchmark harness (`startup`, `controls`, `grid10k`) | `cargo run --release -p zero-ui --example bench_zeroui -- --mode controls --frames 120` | — |
+
+### ZeroUI (Rust) vs WinForms (.NET 8) Benchmark
+
+Reproduce the full apples-to-apples Windows (`win-x64`) comparison:
+
+```powershell
+pwsh -NoProfile -File benchmarks/run_bench.ps1
+```
+
+Verified measurements recorded in [`benchmarks/BENCHMARK_RESULTS.md`](benchmarks/BENCHMARK_RESULTS.md):
+- **500 Live Controls (120 frames)**: ZeroUI **5.045 ms avg** (`198.2 FPS`) vs WinForms **201.446 ms avg** (`5.0 FPS`) — **39.93x faster**
+- **10,000-Row Virtual Grid Scroll + Filter**: ZeroUI **6.466 ms avg** (`154.7 FPS`) vs WinForms `VirtualMode` **70.241 ms avg** (`14.2 FPS`) — **10.86x faster**
+- **Cold Startup (median of 5)**: ZeroUI **322.683 ms** (`239.96 MB` WS) vs WinForms **112.491 ms** (`48.11 MB` WS) — GPU swapchain + font DB warmup trade-off
+
+See [`crates/zero-ui/README.md`](crates/zero-ui/README.md) for the complete widget API reference.
 
 ---
 
