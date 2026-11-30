@@ -1,8 +1,12 @@
-use crate::a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
-use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect};
-use crate::element::{ActionId, Element, ElementKind, ImageFit};
+mod a11y_snapshot;
+mod paint;
+
+pub use paint::compute_image_rect;
+
+use crate::a11y::A11yProps;
+use crate::draw::Rect;
+use crate::element::{ActionId, Element, ElementKind};
 use crate::style::{Align, FlexDir, Justify, Length, Overflow, Style};
-use crate::theme::Color;
 use taffy::prelude::*;
 
 pub trait TextMeasurer {
@@ -45,27 +49,27 @@ pub struct ReconcileStats {
     pub layout_skipped: bool,
 }
 
-struct ArenaNode {
-    style: Style,
-    kind: ElementKind,
-    on_click: Option<ActionId>,
-    children: Vec<usize>,
-    taffy_id: NodeId,
-    last_measured: Option<(f32, f32)>,
-    memo_key: Option<u64>,
-    a11y: Option<Box<A11yProps>>,
+pub(super) struct ArenaNode {
+    pub(super) style: Style,
+    pub(super) kind: ElementKind,
+    pub(super) on_click: Option<ActionId>,
+    pub(super) children: Vec<usize>,
+    pub(super) taffy_id: NodeId,
+    pub(super) last_measured: Option<(f32, f32)>,
+    pub(super) memo_key: Option<u64>,
+    pub(super) a11y: Option<Box<A11yProps>>,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
 pub struct UiTree {
-    nodes: Vec<Option<ArenaNode>>,
-    rects: Vec<Rect>,
-    free_slots: Vec<usize>,
-    live_count: usize,
-    root_idx: Option<usize>,
-    taffy: TaffyTree<usize>,
-    last_viewport: (f32, f32),
-    last_stats: ReconcileStats,
+    pub(super) nodes: Vec<Option<ArenaNode>>,
+    pub(super) rects: Vec<Rect>,
+    pub(super) free_slots: Vec<usize>,
+    pub(super) live_count: usize,
+    pub(super) root_idx: Option<usize>,
+    pub(super) taffy: TaffyTree<usize>,
+    pub(super) last_viewport: (f32, f32),
+    pub(super) last_stats: ReconcileStats,
 }
 
 impl Default for UiTree {
@@ -427,344 +431,6 @@ impl UiTree {
             let c_idx = self.nodes[idx].as_ref().unwrap().children[c];
             self.flatten_rects(c_idx, abs.x, child_origin_y);
         }
-    }
-
-    /// Topmost interactive node hit-test prioritizing highest `z_index`, then reverse paint order.
-    pub fn hit_test(&self, x: f32, y: f32) -> Option<ActionId> {
-        let root = self.root_idx?;
-        let mut best: Option<(i16, ActionId)> = None;
-        self.hit_test_node(root, x, y, 0, &mut best);
-        best.map(|(_, action)| action)
-    }
-
-    fn hit_test_node(
-        &self,
-        idx: usize,
-        x: f32,
-        y: f32,
-        parent_z: i16,
-        best: &mut Option<(i16, ActionId)>,
-    ) {
-        let Some(node) = self.nodes[idx].as_ref() else {
-            return;
-        };
-        let rect = self.rects[idx];
-        if node.style.overflow == Overflow::Hidden && !rect.contains(x, y) {
-            return;
-        }
-
-        let effective_z = parent_z.max(node.style.z_index);
-        for &c_idx in node.children.iter().rev() {
-            self.hit_test_node(c_idx, x, y, effective_z, best);
-        }
-
-        if rect.contains(x, y) {
-            if let Some(action) = node.on_click {
-                let replace = match *best {
-                    None => true,
-                    Some((bz, _)) => effective_z > bz,
-                };
-                if replace {
-                    *best = Some((effective_z, action));
-                }
-            }
-        }
-    }
-
-    pub fn collect_draw_list(
-        &self,
-        viewport: Rect,
-        hovered_action: Option<ActionId>,
-        inspector_enabled: bool,
-        out: &mut DrawList,
-    ) {
-        out.clear();
-        out.node_count = self.live_count;
-        if let Some(root) = self.root_idx {
-            self.collect_node(root, viewport, 0, hovered_action, inspector_enabled, out);
-        }
-    }
-
-    fn collect_node(
-        &self,
-        idx: usize,
-        clip: Rect,
-        parent_z: i16,
-        hovered_action: Option<ActionId>,
-        inspector_enabled: bool,
-        out: &mut DrawList,
-    ) {
-        let Some(node) = self.nodes[idx].as_ref() else {
-            return;
-        };
-        let rect = self.rects[idx];
-
-        // Viewport culling: skip entire invisible subtrees
-        if rect.w <= 0.0 || rect.h <= 0.0 || !rect.intersects(&clip) {
-            out.culled_count += 1;
-            return;
-        }
-
-        let effective_z = parent_z.max(node.style.z_index);
-        let next_clip = if node.style.overflow == Overflow::Hidden {
-            rect.intersect(&clip)
-        } else {
-            clip
-        };
-
-        let is_hovered = matches!(
-            (node.on_click, hovered_action),
-            (Some(a), Some(b)) if a == b
-        );
-        let bg = if is_hovered {
-            node.style.hover_bg.unwrap_or(node.style.bg)
-        } else {
-            node.style.bg
-        };
-
-        if bg.a > 0.001 || (node.style.border_width > 0.0 && node.style.border_color.a > 0.001) {
-            out.push_quad(
-                QuadCmd {
-                    rect,
-                    bg_color: bg,
-                    border_color: node.style.border_color,
-                    corner_radius: node.style.corner_radius,
-                    border_width: node.style.border_width,
-                    clip_rect: clip,
-                },
-                effective_z,
-            );
-        }
-
-        match &node.kind {
-            ElementKind::Container | ElementKind::MemoReuse(_) => {}
-            ElementKind::Text(s) => {
-                if !s.is_empty() {
-                    out.push_text(
-                        rect,
-                        s,
-                        node.style.text_color,
-                        node.style.font_size,
-                        node.style.bold,
-                        node.style.mono,
-                        clip,
-                        effective_z,
-                    );
-                }
-            }
-            ElementKind::Image {
-                handle,
-                fit,
-                zoom,
-                pan,
-                img_size,
-            } => {
-                let target_rect = compute_image_rect(rect, *img_size, *fit, *zoom, *pan);
-                if target_rect.intersects(&next_clip) {
-                    out.push_image(
-                        ImageCmd {
-                            rect: target_rect,
-                            handle: *handle,
-                            tint: Color::rgb_u8(255, 255, 255),
-                            uv_rect: [0.0, 0.0, 1.0, 1.0],
-                            clip_rect: next_clip,
-                        },
-                        effective_z,
-                    );
-                }
-            }
-        }
-
-        if inspector_enabled {
-            out.wireframes.push(QuadCmd {
-                rect,
-                bg_color: Color::TRANSPARENT,
-                border_color: Color::rgba_u8(56, 189, 248, 130),
-                corner_radius: 0.0,
-                border_width: 1.0,
-                clip_rect: clip,
-            });
-        }
-
-        for &c_idx in &node.children {
-            self.collect_node(
-                c_idx,
-                next_clip,
-                effective_z,
-                hovered_action,
-                inspector_enabled,
-                out,
-            );
-        }
-    }
-
-    /// Builds a pruned semantic accessibility snapshot on demand (0.00 ms cost when inactive).
-    pub fn build_a11y_snapshot(&self, window_title: &str) -> A11ySnapshot {
-        let mut nodes = Vec::new();
-        nodes.push(A11ySnapshotNode {
-            id: 0,
-            role: A11yRole::Window,
-            label: Some(window_title.to_string()),
-            value: None,
-            toggled: None,
-            selected: None,
-            focused: false,
-            numeric_value: None,
-            bounds: Rect::new(0.0, 0.0, self.last_viewport.0.max(0.0), self.last_viewport.1.max(0.0)),
-            action: None,
-            children: Vec::new(),
-        });
-
-        let mut focus_id: Option<u64> = None;
-        let root_children = if let Some(root_idx) = self.root_idx {
-            self.collect_a11y_node(root_idx, &mut nodes, &mut focus_id)
-        } else {
-            Vec::new()
-        };
-        nodes[0].children = root_children;
-
-        A11ySnapshot {
-            root_id: 0,
-            focus_id: focus_id.unwrap_or(0),
-            nodes,
-        }
-    }
-
-    fn collect_a11y_node(
-        &self,
-        idx: usize,
-        out: &mut Vec<A11ySnapshotNode>,
-        focus_id: &mut Option<u64>,
-    ) -> Vec<u64> {
-        let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
-            return Vec::new();
-        };
-
-        let a11y_ref = node.a11y.as_deref();
-        let inferred_role = a11y_ref.and_then(|a| a.role).or_else(|| {
-            if node.on_click.is_some() {
-                Some(A11yRole::Button)
-            } else if matches!(node.kind, ElementKind::Text(_)) {
-                Some(A11yRole::Label)
-            } else if matches!(node.kind, ElementKind::Image { .. }) {
-                Some(A11yRole::Image)
-            } else if a11y_ref.is_some() {
-                Some(A11yRole::Group)
-            } else {
-                None
-            }
-        });
-
-        let Some(role) = inferred_role else {
-            // Prune pure layout wrapper containers and hoist their semantic children.
-            let mut hoisted = Vec::new();
-            for &c_idx in &node.children {
-                hoisted.extend(self.collect_a11y_node(c_idx, out, focus_id));
-            }
-            return hoisted;
-        };
-
-        let mut label = a11y_ref.and_then(|a| a.label.clone());
-        if label.is_none() {
-            if let ElementKind::Text(ref s) = node.kind {
-                let trimmed = s.trim();
-                if !trimmed.is_empty() {
-                    label = Some(trimmed.to_string());
-                }
-            } else if role != A11yRole::ScrollView {
-                let mut parts = Vec::new();
-                self.collect_descendant_text(idx, &mut parts);
-                if !parts.is_empty() {
-                    label = Some(parts.join(" "));
-                }
-            }
-        }
-
-        // Skip unannotated whitespace/empty text leaves to keep Windows UIA crisp.
-        if role == A11yRole::Label
-            && a11y_ref.is_none()
-            && node.on_click.is_none()
-            && label.as_deref().is_none_or(|l| l.is_empty())
-        {
-            return Vec::new();
-        }
-
-        let id = (idx as u64) + 1;
-        let slot = out.len();
-        out.push(A11ySnapshotNode {
-            id,
-            role,
-            label,
-            value: a11y_ref.and_then(|a| a.value.clone()),
-            toggled: a11y_ref.and_then(|a| a.toggled),
-            selected: a11y_ref.and_then(|a| a.selected),
-            focused: a11y_ref.is_some_and(|a| a.focused),
-            numeric_value: a11y_ref.and_then(|a| a.numeric_value),
-            bounds: self.rects[idx],
-            action: node.on_click,
-            children: Vec::new(),
-        });
-
-        if a11y_ref.is_some_and(|a| a.focused) && focus_id.is_none() {
-            *focus_id = Some(id);
-        }
-
-        if !role.is_atomic_interactive() {
-            let mut children_ids = Vec::new();
-            for &c_idx in &node.children {
-                children_ids.extend(self.collect_a11y_node(c_idx, out, focus_id));
-            }
-            out[slot].children = children_ids;
-        }
-
-        vec![id]
-    }
-
-    fn collect_descendant_text(&self, idx: usize, out: &mut Vec<String>) {
-        let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
-            return;
-        };
-        if let ElementKind::Text(ref s) = node.kind {
-            let trimmed = s.trim();
-            if !trimmed.is_empty() {
-                out.push(trimmed.to_string());
-            }
-        }
-        for &c_idx in &node.children {
-            self.collect_descendant_text(c_idx, out);
-        }
-    }
-}
-
-pub fn compute_image_rect(
-    container: Rect,
-    img_size: (u32, u32),
-    fit: ImageFit,
-    zoom: f32,
-    pan: (f32, f32),
-) -> Rect {
-    let iw = img_size.0.max(1) as f32;
-    let ih = img_size.1.max(1) as f32;
-    let pad = 16.0;
-    let cw = (container.w - pad * 2.0).max(1.0);
-    let ch = (container.h - pad * 2.0).max(1.0);
-
-    let base_scale = match fit {
-        ImageFit::Contain => (cw / iw).min(ch / ih),
-        ImageFit::Cover => (container.w / iw).max(container.h / ih),
-    };
-
-    let scale = base_scale * zoom.max(0.02);
-    let draw_w = iw * scale;
-    let draw_h = ih * scale;
-    let cx = container.x + container.w * 0.5 + pan.0;
-    let cy = container.y + container.h * 0.5 + pan.1;
-
-    Rect {
-        x: cx - draw_w * 0.5,
-        y: cy - draw_h * 0.5,
-        w: draw_w,
-        h: draw_h,
     }
 }
 

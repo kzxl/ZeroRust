@@ -1,7 +1,7 @@
+use super::{AppEvent, FrameProfile, KeyModifiers, RunOptions, UiContext, ZApplication};
 use crate::a11y::snapshot_to_tree_update;
 use accesskit::{Action, ActionData, NodeId as A11yNodeId};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -9,152 +9,10 @@ use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
-use zero_image::PixelBuffer;
-use zero_ui_core::{
-    ActionId, DrawList, Element, ImageHandle, Rect, TextMeasurer, UiTree, ZTheme,
-};
-use zero_ui_render::{GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
+use zero_ui_core::{ActionId, DrawList, Rect, UiTree, ZTheme};
+use zero_ui_render::{GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct StartupProfile {
-    pub font_init_ms: f64,
-    pub window_create_ms: f64,
-    pub gpu_init_ms: f64,
-    pub gpu_init_detail: GpuInitTimings,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct FrameProfile {
-    pub view_ms: f64,
-    pub layout_ms: f64,
-    pub collect_ms: f64,
-    pub render: RenderTimings,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct KeyModifiers {
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-    pub super_key: bool,
-}
-
-#[derive(Debug, Clone)]
-pub enum AppEvent {
-    Click(ActionId),
-    KeyPress(KeyCode),
-    TextInput(String),
-    ImePreedit {
-        text: String,
-        cursor: Option<(usize, usize)>,
-    },
-    ImeCommit(String),
-    MouseWheel { delta_y: f32, x: f32, y: f32 },
-    MouseDrag { dx: f32, dy: f32 },
-    DroppedFile(PathBuf),
-    FrameRendered { frame_index: u64, frame_ms: f64 },
-}
-
-struct PendingUpload {
-    handle: ImageHandle,
-    width: u32,
-    height: u32,
-    bgra: Vec<u8>,
-}
-
-pub struct UiContext {
-    pub theme: ZTheme,
-    pub fps: f32,
-    pub node_count: usize,
-    pub culled_count: usize,
-    pub inspector_enabled: bool,
-    pub continuous_redraw: bool,
-    pub present_mode: &'static str,
-    pub modifiers: KeyModifiers,
-    pub startup_profile: StartupProfile,
-    pub last_frame_profile: FrameProfile,
-    should_exit: bool,
-    next_handle_id: u64,
-    pending_uploads: Vec<PendingUpload>,
-    pending_removals: Vec<ImageHandle>,
-    pending_title: Option<String>,
-}
-
-impl Default for UiContext {
-    fn default() -> Self {
-        Self::new(ZTheme::clean_light())
-    }
-}
-
-impl UiContext {
-    pub fn new(theme: ZTheme) -> Self {
-        Self {
-            theme,
-            fps: 0.0,
-            node_count: 0,
-            culled_count: 0,
-            inspector_enabled: false,
-            continuous_redraw: false,
-            present_mode: "None",
-            modifiers: KeyModifiers::default(),
-            startup_profile: StartupProfile::default(),
-            last_frame_profile: FrameProfile::default(),
-            should_exit: false,
-            next_handle_id: 1,
-            pending_uploads: Vec::new(),
-            pending_removals: Vec::new(),
-            pending_title: None,
-        }
-    }
-
-    pub fn set_continuous_redraw(&mut self, enabled: bool) {
-        self.continuous_redraw = enabled;
-    }
-
-    pub fn request_exit(&mut self) {
-        self.should_exit = true;
-    }
-
-    pub fn upload_image(&mut self, buffer: &PixelBuffer) -> ImageHandle {
-        let handle = ImageHandle(self.next_handle_id);
-        self.next_handle_id += 1;
-        self.pending_uploads.push(PendingUpload {
-            handle,
-            width: buffer.width,
-            height: buffer.height,
-            bgra: buffer.bgra_pixels.clone(),
-        });
-        handle
-    }
-
-    pub fn remove_image(&mut self, handle: ImageHandle) {
-        self.pending_removals.push(handle);
-    }
-
-    pub fn set_title(&mut self, title: impl Into<String>) {
-        self.pending_title = Some(title.into());
-    }
-
-    pub fn open_image_dialog(&self) -> Option<PathBuf> {
-        rfd::FileDialog::new()
-            .add_filter(
-                "Supported Images",
-                &[
-                    "png", "jpg", "jpeg", "webp", "jxl", "svg", "psd", "qoi", "exr", "hdr", "bmp",
-                    "gif", "tiff", "tga", "dds", "dng", "cr2", "cr3", "nef", "arw",
-                ],
-            )
-            .pick_file()
-    }
-}
-
-pub trait ZApplication {
-    fn on_init(&mut self, _ctx: &mut UiContext) {}
-    fn update(&mut self, event: AppEvent, ctx: &mut UiContext);
-    fn view(&self, ctx: &UiContext) -> Element;
-}
-
-enum UserEvent {
+pub(super) enum UserEvent {
     AccessKit(accesskit_winit::Event),
 }
 
@@ -226,6 +84,7 @@ impl<A: ZApplication> RunnerState<A> {
         }
         self.text_engine.as_mut().expect("text engine initialized")
     }
+
     fn flush_gpu_resources(&mut self) {
         if let Some(ref mut gpu) = self.gpu {
             for h in self.ctx.pending_removals.drain(..) {
@@ -598,43 +457,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct RunOptions {
-    pub title: String,
-    pub width: u32,
-    pub height: u32,
-    pub vsync: bool,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        Self {
-            title: "ZeroUI App".to_string(),
-            width: 1280,
-            height: 800,
-            vsync: true,
-        }
-    }
-}
-
-pub fn run<A: ZApplication + 'static>(
-    title: impl Into<String>,
-    width: u32,
-    height: u32,
-    app: A,
-) -> Result<(), String> {
-    run_with_options(
-        RunOptions {
-            title: title.into(),
-            width,
-            height,
-            vsync: true,
-        },
-        app,
-    )
-}
-
-pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
+pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
     // Load system font DB and warm Vulkan/Primary adapter/device/pipeline cache off-thread.
     let font_loader = Some(std::thread::spawn(TextEngine::new));
     let gpu_preinit = Some(std::thread::spawn(GpuPreInit::start));
@@ -674,32 +497,4 @@ pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> 
     event_loop
         .run_app(&mut state)
         .map_err(|e| format!("Run error: {e}"))
-}
-
-/// Executes full layout + `cosmic-text` measurement + DrawList generation headlessly for CI/smoke tests.
-pub fn run_headless_smoke_test<A: ZApplication>(
-    app: &A,
-    ctx: &UiContext,
-    width: f32,
-    height: f32,
-) -> (usize, usize, usize, usize) {
-    let mut text_engine = TextEngine::new();
-    let mut tree = UiTree::new();
-    let mut draw_list = DrawList::default();
-
-    let root = app.view(ctx);
-    let _ = text_engine.measure("ZView", 12.0, true, false, None);
-    tree.build_and_layout(root, width, height, &mut text_engine);
-    tree.collect_draw_list(
-        Rect::new(0.0, 0.0, width, height),
-        None,
-        true,
-        &mut draw_list,
-    );
-    (
-        draw_list.node_count,
-        draw_list.quads.len(),
-        draw_list.texts.len(),
-        draw_list.images.len(),
-    )
 }
