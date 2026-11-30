@@ -91,7 +91,7 @@ edition = "2021"
 authors = ["Phong Vo <phong.vo@zerouniverse.io>", "ZeroUniverse Team"]
 license = "MIT"
 repository = "https://github.com/kzxl/ZeroRust"
-categories = ["embedded", "hardware-support", "science::robotics", "no-std"]
+categories = ["embedded", "gui", "multimedia::images", "network-programming", "science::robotics"]
 
 [workspace.dependencies]
 zero-core = { path = "crates/industrial/zero-core", default-features = false }
