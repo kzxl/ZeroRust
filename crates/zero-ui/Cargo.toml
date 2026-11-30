@@ -1,0 +1,15 @@
+[package]
+name = "zero-ui"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Sovereign cross-platform Rust desktop UI framework (winit + wgpu SDF + taffy + cosmic-text + zero-image)"
+
+[dependencies]
+zero-ui-core = { path = "../zero-ui-core" }
+zero-ui-render = { path = "../zero-ui-render" }
+zero-image = { path = "../zero-image" }
+winit = "0.30"
+rfd = "0.15"

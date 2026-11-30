@@ -1,0 +1,160 @@
+struct Globals {
+    screen_size: vec2<f32>,
+    _pad: vec2<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> globals: Globals;
+
+// ============================================================
+// Pipeline 1: Instanced SDF Rounded Rect + Border + Clip Rect
+// ============================================================
+
+struct QuadIn {
+    @builtin(vertex_index) v_idx: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) bg_color: vec4<f32>,
+    @location(2) border_color: vec4<f32>,
+    @location(3) clip_rect: vec4<f32>,
+    @location(4) params: vec4<f32>, // x = corner_radius, y = border_width
+};
+
+struct QuadOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local_pos: vec2<f32>,
+    @location(1) half_size: vec2<f32>,
+    @location(2) bg_color: vec4<f32>,
+    @location(3) border_color: vec4<f32>,
+    @location(4) clip_rect: vec4<f32>,
+    @location(5) params: vec4<f32>,
+    @location(6) screen_px: vec2<f32>,
+};
+
+fn unit_corner(v_idx: u32) -> vec2<f32> {
+    switch (v_idx) {
+        case 0u: { return vec2<f32>(0.0, 0.0); }
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 2u: { return vec2<f32>(0.0, 1.0); }
+        case 3u: { return vec2<f32>(1.0, 0.0); }
+        case 4u: { return vec2<f32>(1.0, 1.0); }
+        default: { return vec2<f32>(0.0, 1.0); }
+    }
+}
+
+@vertex
+fn vs_quad(in: QuadIn) -> QuadOut {
+    let corner = unit_corner(in.v_idx);
+    let px = in.rect.xy + corner * in.rect.zw;
+    let ndc = vec2<f32>(
+        (px.x / globals.screen_size.x) * 2.0 - 1.0,
+        1.0 - (px.y / globals.screen_size.y) * 2.0
+    );
+
+    var out: QuadOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.half_size = in.rect.zw * 0.5;
+    out.local_pos = (corner - vec2<f32>(0.5, 0.5)) * in.rect.zw;
+    out.bg_color = in.bg_color;
+    out.border_color = in.border_color;
+    out.clip_rect = in.clip_rect;
+    out.params = in.params;
+    out.screen_px = px;
+    return out;
+}
+
+fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
+    let q = abs(p) - b + vec2<f32>(r, r);
+    return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
+}
+
+@fragment
+fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
+    let c = in.clip_rect;
+    if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
+        in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
+        discard;
+    }
+
+    let r = min(in.params.x, min(in.half_size.x, in.half_size.y));
+    let bw = in.params.y;
+    let dist = sd_rounded_box(in.local_pos, in.half_size, r);
+    let aa = max(fwidth(dist), 0.75);
+    let outer_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, dist);
+
+    var color = in.bg_color;
+    if (bw > 0.0 && in.border_color.a > 0.001) {
+        let inner_t = smoothstep(-bw - aa * 0.5, -bw + aa * 0.5, dist);
+        color = mix(in.bg_color, in.border_color, inner_t);
+    }
+
+    color.a *= outer_alpha;
+    if (color.a <= 0.001) {
+        discard;
+    }
+    return color;
+}
+
+// ============================================================
+// Pipeline 2: Instanced Textured Quad (Glyph Atlas & Images)
+// ============================================================
+
+@group(1) @binding(0)
+var t_diffuse: texture_2d<f32>;
+@group(1) @binding(1)
+var s_diffuse: sampler;
+
+struct TexIn {
+    @builtin(vertex_index) v_idx: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) uv_rect: vec4<f32>,
+    @location(2) tint: vec4<f32>,
+    @location(3) clip_rect: vec4<f32>,
+    @location(4) mode: u32, // 0 = image texture, 1 = glyph atlas
+};
+
+struct TexOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) tint: vec4<f32>,
+    @location(2) clip_rect: vec4<f32>,
+    @location(3) screen_px: vec2<f32>,
+    @location(4) @interpolate(flat) mode: u32,
+};
+
+@vertex
+fn vs_tex(in: TexIn) -> TexOut {
+    let corner = unit_corner(in.v_idx);
+    let px = in.rect.xy + corner * in.rect.zw;
+    let ndc = vec2<f32>(
+        (px.x / globals.screen_size.x) * 2.0 - 1.0,
+        1.0 - (px.y / globals.screen_size.y) * 2.0
+    );
+
+    var out: TexOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = mix(in.uv_rect.xy, in.uv_rect.zw, corner);
+    out.tint = in.tint;
+    out.clip_rect = in.clip_rect;
+    out.screen_px = px;
+    out.mode = in.mode;
+    return out;
+}
+
+@fragment
+fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
+    let c = in.clip_rect;
+    if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
+        in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
+        discard;
+    }
+
+    let texel = textureSample(t_diffuse, s_diffuse, in.uv);
+    var out_color = texel * in.tint;
+    if (in.mode == 1u) {
+        out_color = vec4<f32>(in.tint.rgb, texel.a * in.tint.a);
+    }
+    if (out_color.a <= 0.001) {
+        discard;
+    }
+    return out_color;
+}

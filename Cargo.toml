@@ -33,6 +33,9 @@ members = [
     "crates/zero-gateway",
     "crates/zero-image",
     "crates/zero-image-ffi",
+    "crates/zero-ui-core",
+    "crates/zero-ui-render",
+    "crates/zero-ui",
 ]
 
 [workspace.package]

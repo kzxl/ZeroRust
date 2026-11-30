@@ -1,0 +1,291 @@
+use crate::draw::ImageHandle;
+use crate::style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
+use crate::theme::Color;
+
+pub type ActionId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFit {
+    Contain,
+    Cover,
+}
+
+#[derive(Debug, Clone)]
+pub enum ElementKind {
+    Container,
+    Text(String),
+    Image {
+        handle: ImageHandle,
+        fit: ImageFit,
+        zoom: f32,
+        pan: (f32, f32),
+        img_size: (u32, u32),
+    },
+}
+
+/// Declarative Flutter-style Parent–Child node with flat style chaining (GPUI/Tailwind style).
+#[derive(Debug, Clone)]
+pub struct Element {
+    pub id: Option<ActionId>,
+    pub style: Style,
+    pub kind: ElementKind,
+    pub children: Vec<Element>,
+    pub on_click: Option<ActionId>,
+    pub tag: Option<&'static str>,
+}
+
+impl Element {
+    pub fn new(kind: ElementKind) -> Self {
+        Self {
+            id: None,
+            style: Style::default(),
+            kind,
+            children: Vec::new(),
+            on_click: None,
+            tag: None,
+        }
+    }
+
+    pub fn p(mut self, v: f32) -> Self {
+        self.style.padding = Edges::all(v);
+        self
+    }
+
+    pub fn px(mut self, x: f32) -> Self {
+        self.style.padding.left = x;
+        self.style.padding.right = x;
+        self
+    }
+
+    pub fn py(mut self, y: f32) -> Self {
+        self.style.padding.top = y;
+        self.style.padding.bottom = y;
+        self
+    }
+
+    pub fn m(mut self, v: f32) -> Self {
+        self.style.margin = Edges::all(v);
+        self
+    }
+
+    pub fn gap(mut self, g: f32) -> Self {
+        self.style.gap = g;
+        self
+    }
+
+    pub fn w(mut self, w: f32) -> Self {
+        self.style.width = Length::Px(w);
+        self
+    }
+
+    pub fn h(mut self, h: f32) -> Self {
+        self.style.height = Length::Px(h);
+        self
+    }
+
+    pub fn min_w(mut self, w: f32) -> Self {
+        self.style.min_width = Length::Px(w);
+        self
+    }
+
+    pub fn min_h(mut self, h: f32) -> Self {
+        self.style.min_height = Length::Px(h);
+        self
+    }
+
+    pub fn w_full(mut self) -> Self {
+        self.style.width = Length::Percent(1.0);
+        self
+    }
+
+    pub fn h_full(mut self) -> Self {
+        self.style.height = Length::Percent(1.0);
+        self
+    }
+
+    pub fn fill(mut self) -> Self {
+        self.style.width = Length::Percent(1.0);
+        self.style.height = Length::Percent(1.0);
+        self
+    }
+
+    pub fn flex_1(mut self) -> Self {
+        self.style.flex_grow = 1.0;
+        self.style.flex_shrink = 1.0;
+        self
+    }
+
+    pub fn no_shrink(mut self) -> Self {
+        self.style.flex_shrink = 0.0;
+        self
+    }
+
+    pub fn bg(mut self, c: Color) -> Self {
+        self.style.bg = c;
+        self
+    }
+
+    pub fn hover_bg(mut self, c: Color) -> Self {
+        self.style.hover_bg = Some(c);
+        self
+    }
+
+    pub fn border(mut self, width: f32, color: Color) -> Self {
+        self.style.border_width = width;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn rounded(mut self, radius: f32) -> Self {
+        self.style.corner_radius = radius;
+        self
+    }
+
+    pub fn color(mut self, c: Color) -> Self {
+        self.style.text_color = c;
+        self
+    }
+
+    pub fn font_size(mut self, size: f32) -> Self {
+        self.style.font_size = size;
+        self
+    }
+
+    pub fn bold(mut self) -> Self {
+        self.style.bold = true;
+        self
+    }
+
+    pub fn mono(mut self) -> Self {
+        self.style.mono = true;
+        self
+    }
+
+    pub fn items_center(mut self) -> Self {
+        self.style.align_items = Align::Center;
+        self
+    }
+
+    pub fn items_start(mut self) -> Self {
+        self.style.align_items = Align::Start;
+        self
+    }
+
+    pub fn items_end(mut self) -> Self {
+        self.style.align_items = Align::End;
+        self
+    }
+
+    pub fn justify_center(mut self) -> Self {
+        self.style.justify_content = Justify::Center;
+        self
+    }
+
+    pub fn justify_between(mut self) -> Self {
+        self.style.justify_content = Justify::SpaceBetween;
+        self
+    }
+
+    pub fn justify_end(mut self) -> Self {
+        self.style.justify_content = Justify::End;
+        self
+    }
+
+    pub fn clip(mut self) -> Self {
+        self.style.overflow = Overflow::Hidden;
+        self
+    }
+
+    pub fn on_click(mut self, action: ActionId) -> Self {
+        self.on_click = Some(action);
+        self.id = Some(action);
+        self
+    }
+
+    pub fn tag(mut self, tag: &'static str) -> Self {
+        self.tag = Some(tag);
+        self
+    }
+
+    pub fn zoom_pan(mut self, zoom: f32, pan_x: f32, pan_y: f32) -> Self {
+        if let ElementKind::Image {
+            zoom: ref mut z,
+            pan: ref mut p,
+            ..
+        } = self.kind
+        {
+            *z = zoom;
+            *p = (pan_x, pan_y);
+        }
+        self
+    }
+
+    pub fn child(mut self, child: Element) -> Self {
+        self.children.push(child);
+        self
+    }
+
+    pub fn children<I>(mut self, iter: I) -> Self
+    where
+        I: IntoIterator<Item = Element>,
+    {
+        self.children.extend(iter);
+        self
+    }
+
+    pub fn when<F>(self, cond: bool, f: F) -> Self
+    where
+        F: FnOnce(Self) -> Self,
+    {
+        if cond {
+            f(self)
+        } else {
+            self
+        }
+    }
+}
+
+#[inline]
+pub fn col() -> Element {
+    let mut el = Element::new(ElementKind::Container);
+    el.style.direction = FlexDir::Column;
+    el
+}
+
+#[inline]
+pub fn row() -> Element {
+    let mut el = Element::new(ElementKind::Container);
+    el.style.direction = FlexDir::Row;
+    el
+}
+
+#[inline]
+pub fn box_el() -> Element {
+    Element::new(ElementKind::Container)
+}
+
+#[inline]
+pub fn text(s: impl Into<String>) -> Element {
+    let mut el = Element::new(ElementKind::Text(s.into()));
+    el.style.flex_shrink = 0.0;
+    el
+}
+
+#[inline]
+pub fn spacer() -> Element {
+    let mut el = Element::new(ElementKind::Container);
+    el.style.flex_grow = 1.0;
+    el.style.flex_shrink = 1.0;
+    el
+}
+
+#[inline]
+pub fn image_el(handle: ImageHandle, img_w: u32, img_h: u32) -> Element {
+    Element::new(ElementKind::Image {
+        handle,
+        fit: ImageFit::Contain,
+        zoom: 1.0,
+        pan: (0.0, 0.0),
+        img_size: (img_w, img_h),
+    })
+}
