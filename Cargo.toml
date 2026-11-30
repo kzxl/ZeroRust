@@ -31,6 +31,8 @@ members = [
     "crates/zero-compute-ffi",
     "crates/zero-graphics-ffi",
     "crates/zero-gateway",
+    "crates/zero-image",
+    "crates/zero-image-ffi",
 ]
 
 [workspace.package]
