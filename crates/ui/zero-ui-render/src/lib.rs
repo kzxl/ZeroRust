@@ -2,7 +2,7 @@ pub mod gpu;
 pub mod text;
 
 pub use gpu::{GpuRenderer, RenderTimings};
-pub use text::TextEngine;
+pub use text::{DirtyAtlasSlice, TextEngine};
 
 #[cfg(test)]
 mod tests {
@@ -91,5 +91,51 @@ mod tests {
         assert_eq!(inst1.len(), inst2.len());
         assert!(!inst1.is_empty());
         assert_eq!(engine.cache_counts(), (1, 1));
+    }
+
+    #[test]
+    fn single_pass_measure_then_layout_shapes_only_once() {
+        let mut engine = TextEngine::new();
+        let dims = engine.measure("SKU-04821", 12.0, false, true, Some(110.0));
+        let cmd = TextCmd {
+            rect: Rect::new(10.0, 10.0, 110.0, dims.1),
+            text: "SKU-04821".to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 12.0,
+            bold: false,
+            mono: true,
+            clip_rect: Rect::new(0.0, 0.0, 1280.0, 800.0),
+        };
+        let mut out = Vec::new();
+        engine.layout_text_instances(&cmd, 1.0, &mut out);
+        assert!(!out.is_empty());
+        assert_eq!(
+            engine.shape_calls(),
+            1,
+            "measure() and layout_text_instances() must share one shaping pass"
+        );
+    }
+
+    #[test]
+    fn dirty_atlas_rect_tracks_minimal_band() {
+        let mut engine = TextEngine::new();
+        let _ = engine.take_dirty_atlas_rect();
+        assert!(engine.take_dirty_atlas_rect().is_none());
+
+        let cmd = TextCmd {
+            rect: Rect::new(0.0, 0.0, 200.0, 20.0),
+            text: "ABC".to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 14.0,
+            bold: false,
+            mono: false,
+            clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        };
+        let mut out = Vec::new();
+        engine.layout_text_instances(&cmd, 1.0, &mut out);
+        let slice = engine
+            .take_dirty_atlas_rect()
+            .expect("atlas should track dirty row band");
+        assert!(slice.height > 0 && slice.height < text::ATLAS_SIZE);
     }
 }

@@ -136,6 +136,7 @@ impl UiTree {
             .new_leaf_with_context(taffy_style, idx)
             .expect("taffy leaf");
 
+        let has_children = !el.children.is_empty();
         self.nodes.push(ArenaNode {
             style: el.style,
             kind: el.kind,
@@ -144,15 +145,14 @@ impl UiTree {
             taffy_id,
         });
 
-        let mut child_taffy_ids = Vec::with_capacity(el.children.len());
-        let mut child_indices = Vec::with_capacity(el.children.len());
-        for child in el.children {
-            let c_idx = self.insert_element(child);
-            child_taffy_ids.push(self.nodes[c_idx].taffy_id);
-            child_indices.push(c_idx);
-        }
-
-        if !child_taffy_ids.is_empty() {
+        if has_children {
+            let mut child_taffy_ids = Vec::with_capacity(el.children.len());
+            let mut child_indices = Vec::with_capacity(el.children.len());
+            for child in el.children {
+                let c_idx = self.insert_element(child);
+                child_taffy_ids.push(self.nodes[c_idx].taffy_id);
+                child_indices.push(c_idx);
+            }
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
             self.nodes[idx].children = child_indices;
         }

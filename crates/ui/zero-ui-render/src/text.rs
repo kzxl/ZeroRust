@@ -8,29 +8,33 @@ use zero_ui_core::{TextCmd, TextMeasurer};
 pub const ATLAS_SIZE: u32 = 1024;
 const MAX_CACHE_ENTRIES: usize = 8_192;
 
-#[derive(Hash, PartialEq, Eq)]
-struct MeasureKey {
-    text: String,
-    font_bits: u32,
-    bold: bool,
-    mono: bool,
-    max_w_px: i32,
-}
-
-#[derive(Hash, PartialEq, Eq)]
-struct ShapeKey {
-    text: String,
-    font_px_bits: u32,
-    bold: bool,
-    mono: bool,
-    max_w_px: i32,
-}
-
 #[derive(Clone, Copy)]
 struct ShapedGlyph {
     cache_key: CacheKey,
     x: i32,
     y: i32,
+}
+
+struct CachedTextLayout {
+    text: Box<str>,
+    font_bits: u32,
+    bold: bool,
+    mono: bool,
+    max_w_px: i32,
+    logical_w: f32,
+    logical_h: f32,
+    glyphs: Vec<ShapedGlyph>,
+}
+
+impl CachedTextLayout {
+    #[inline]
+    fn matches(&self, text: &str, font_bits: u32, bold: bool, mono: bool, max_w_px: i32) -> bool {
+        self.font_bits == font_bits
+            && self.bold == bold
+            && self.mono == mono
+            && self.max_w_px == max_w_px
+            && self.text.as_ref() == text
+    }
 }
 
 #[repr(C)]
@@ -53,147 +57,74 @@ struct AtlasEntry {
     height: u32,
 }
 
-/// CPU-backed shelf-packed RGBA8 glyph atlas powered by `cosmic-text` (supports Vietnamese, CJK, Latin).
-pub struct TextEngine {
+/// Dirty horizontal band inside the glyph atlas to avoid re-uploading all 4 MB on minor text changes.
+pub struct DirtyAtlasSlice<'a> {
+    pub y_offset: u32,
+    pub height: u32,
+    pub bytes: &'a [u8],
+}
+
+struct GlyphAtlas {
     font_system: FontSystem,
     swash_cache: SwashCache,
     atlas_rgba: Vec<u8>,
     atlas_dirty: bool,
+    dirty_y_min: u32,
+    dirty_y_max: u32,
     cursor_x: u32,
     cursor_y: u32,
     shelf_h: u32,
     entries: HashMap<CacheKey, Option<AtlasEntry>>,
-    measure_cache: HashMap<MeasureKey, (f32, f32)>,
-    shape_cache: HashMap<ShapeKey, Vec<ShapedGlyph>>,
 }
 
-impl Default for TextEngine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TextEngine {
-    pub fn new() -> Self {
+impl GlyphAtlas {
+    fn new() -> Self {
         Self {
             font_system: FontSystem::new(),
             swash_cache: SwashCache::new(),
             atlas_rgba: vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize],
             atlas_dirty: true,
+            dirty_y_min: 0,
+            dirty_y_max: ATLAS_SIZE,
             cursor_x: 1,
             cursor_y: 1,
             shelf_h: 0,
             entries: HashMap::with_capacity(512),
-            measure_cache: HashMap::with_capacity(512),
-            shape_cache: HashMap::with_capacity(512),
         }
     }
 
-    pub fn cache_counts(&self) -> (usize, usize) {
-        (self.measure_cache.len(), self.shape_cache.len())
+    fn take_dirty_rect(&mut self) -> Option<DirtyAtlasSlice<'_>> {
+        if !self.atlas_dirty || self.dirty_y_max <= self.dirty_y_min {
+            self.atlas_dirty = false;
+            return None;
+        }
+        let y0 = self.dirty_y_min.min(ATLAS_SIZE);
+        let y1 = self.dirty_y_max.min(ATLAS_SIZE);
+        self.atlas_dirty = false;
+        self.dirty_y_min = ATLAS_SIZE;
+        self.dirty_y_max = 0;
+        let row_bytes = (ATLAS_SIZE * 4) as usize;
+        let start = y0 as usize * row_bytes;
+        let end = y1 as usize * row_bytes;
+        Some(DirtyAtlasSlice {
+            y_offset: y0,
+            height: y1 - y0,
+            bytes: &self.atlas_rgba[start..end],
+        })
     }
 
-    pub fn take_dirty_atlas(&mut self) -> Option<&[u8]> {
+    fn take_dirty_full(&mut self) -> Option<&[u8]> {
         if self.atlas_dirty {
             self.atlas_dirty = false;
+            self.dirty_y_min = ATLAS_SIZE;
+            self.dirty_y_max = 0;
             Some(&self.atlas_rgba)
         } else {
             None
         }
     }
 
-    pub fn layout_text_instances(
-        &mut self,
-        cmd: &TextCmd,
-        scale_factor: f32,
-        out: &mut Vec<TexInstance>,
-    ) {
-        if cmd.text.is_empty() {
-            return;
-        }
-        let scale = scale_factor.max(0.5);
-        let font_px = (cmd.font_size * scale).max(6.0);
-        let line_h = (font_px * 1.35).ceil();
-        let max_w_opt = if cmd.rect.w > 1.0 {
-            Some(cmd.rect.w * scale + 2.0)
-        } else {
-            None
-        };
-        let max_w_px = max_w_opt.map(|w| w.round() as i32).unwrap_or(-1);
-        let shape_key = ShapeKey {
-            text: cmd.text.clone(),
-            font_px_bits: font_px.to_bits(),
-            bold: cmd.bold,
-            mono: cmd.mono,
-            max_w_px,
-        };
-
-        if !self.shape_cache.contains_key(&shape_key) {
-            if self.shape_cache.len() >= MAX_CACHE_ENTRIES {
-                self.shape_cache.clear();
-            }
-            let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_px, line_h));
-            buffer.set_size(&mut self.font_system, max_w_opt, None);
-            let attrs = make_attrs(cmd.bold, cmd.mono);
-            buffer.set_text(&mut self.font_system, &cmd.text, attrs, Shaping::Advanced);
-            buffer.shape_until_scroll(&mut self.font_system, false);
-
-            let mut glyphs = Vec::new();
-            for run in buffer.layout_runs() {
-                for glyph in run.glyphs.iter() {
-                    let physical = glyph.physical((0.0, run.line_y), 1.0);
-                    glyphs.push(ShapedGlyph {
-                        cache_key: physical.cache_key,
-                        x: physical.x,
-                        y: physical.y,
-                    });
-                }
-            }
-            self.shape_cache.insert(
-                ShapeKey {
-                    text: cmd.text.clone(),
-                    font_px_bits: font_px.to_bits(),
-                    bold: cmd.bold,
-                    mono: cmd.mono,
-                    max_w_px,
-                },
-                glyphs,
-            );
-        }
-
-        let ox = (cmd.rect.x * scale).round() as i32;
-        let oy = (cmd.rect.y * scale).round() as i32;
-        let tint = cmd.color.to_array();
-        let clip_rect = [
-            cmd.clip_rect.x * scale,
-            cmd.clip_rect.y * scale,
-            cmd.clip_rect.w * scale,
-            cmd.clip_rect.h * scale,
-        ];
-
-        // Extract slice length & copy indices to avoid borrowing `self.shape_cache` during mutable atlas lookup.
-        let shaped_count = self.shape_cache.get(&shape_key).map_or(0, Vec::len);
-        for i in 0..shaped_count {
-            let g = self.shape_cache[&shape_key][i];
-            if let Some(entry) = self.get_or_rasterize_glyph(g.cache_key) {
-                if entry.width == 0 || entry.height == 0 {
-                    continue;
-                }
-                let gx = (ox + g.x + entry.left) as f32;
-                let gy = (oy + g.y - entry.top) as f32;
-                out.push(TexInstance {
-                    rect: [gx, gy, entry.width as f32, entry.height as f32],
-                    uv_rect: entry.uv,
-                    tint,
-                    clip_rect,
-                    mode: 1,
-                    _pad: [0; 3],
-                });
-            }
-        }
-    }
-
-    fn get_or_rasterize_glyph(&mut self, key: CacheKey) -> Option<AtlasEntry> {
+    fn get_or_rasterize(&mut self, key: CacheKey) -> Option<AtlasEntry> {
         if let Some(cached) = self.entries.get(&key) {
             return *cached;
         }
@@ -204,12 +135,7 @@ impl TextEngine {
         let gw = image.placement.width;
         let gh = image.placement.height;
 
-        if gw == 0 || gh == 0 {
-            self.entries.insert(key, None);
-            return None;
-        }
-
-        if gw + 2 > ATLAS_SIZE || gh + 2 > ATLAS_SIZE {
+        if gw == 0 || gh == 0 || gw + 2 > ATLAS_SIZE || gh + 2 > ATLAS_SIZE {
             self.entries.insert(key, None);
             return None;
         }
@@ -221,12 +147,13 @@ impl TextEngine {
         }
 
         if self.cursor_y + gh + 1 >= ATLAS_SIZE {
-            // Reset full atlas cleanly when exhausted
             self.atlas_rgba.fill(0);
             self.entries.clear();
             self.cursor_x = 1;
             self.cursor_y = 1;
             self.shelf_h = 0;
+            self.dirty_y_min = 0;
+            self.dirty_y_max = ATLAS_SIZE;
         }
 
         let ax = self.cursor_x;
@@ -273,6 +200,9 @@ impl TextEngine {
         }
 
         self.atlas_dirty = true;
+        self.dirty_y_min = self.dirty_y_min.min(ay);
+        self.dirty_y_max = self.dirty_y_max.max((ay + gh + 1).min(ATLAS_SIZE));
+
         let entry = AtlasEntry {
             uv: [
                 ax as f32 / ATLAS_SIZE as f32,
@@ -290,6 +220,242 @@ impl TextEngine {
     }
 }
 
+/// Unified single-pass text measurement, shaping, and shelf-packed RGBA8 glyph atlas powered by `cosmic-text`.
+pub struct TextEngine {
+    atlas: GlyphAtlas,
+    scale_factor: f32,
+    layouts: HashMap<u64, CachedTextLayout>,
+    shape_calls: u64,
+}
+
+impl Default for TextEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextEngine {
+    pub fn new() -> Self {
+        Self {
+            atlas: GlyphAtlas::new(),
+            scale_factor: 1.0,
+            layouts: HashMap::with_capacity(1024),
+            shape_calls: 0,
+        }
+    }
+
+    pub fn set_scale_factor(&mut self, scale: f32) {
+        let clamped = scale.max(0.5);
+        if clamped.to_bits() != self.scale_factor.to_bits() {
+            self.scale_factor = clamped;
+            self.layouts.clear();
+        }
+    }
+
+    pub fn cache_counts(&self) -> (usize, usize) {
+        let len = self.layouts.len();
+        (len, len)
+    }
+
+    pub fn shape_calls(&self) -> u64 {
+        self.shape_calls
+    }
+
+    pub fn take_dirty_atlas(&mut self) -> Option<&[u8]> {
+        self.atlas.take_dirty_full()
+    }
+
+    pub fn take_dirty_atlas_rect(&mut self) -> Option<DirtyAtlasSlice<'_>> {
+        self.atlas.take_dirty_rect()
+    }
+
+    fn find_slot(
+        &self,
+        hash: u64,
+        text: &str,
+        font_bits: u32,
+        bold: bool,
+        mono: bool,
+        max_w_px: i32,
+    ) -> Option<u64> {
+        let mut slot = hash;
+        for _ in 0..8 {
+            match self.layouts.get(&slot) {
+                Some(entry) if entry.matches(text, font_bits, bold, mono, max_w_px) => {
+                    return Some(slot);
+                }
+                Some(_) => slot = slot.wrapping_add(1),
+                None => return None,
+            }
+        }
+        None
+    }
+
+    fn insert_layout(&mut self, hash: u64, entry: CachedTextLayout) -> u64 {
+        if self.layouts.len() >= MAX_CACHE_ENTRIES {
+            self.layouts.clear();
+        }
+        let mut slot = hash;
+        for _ in 0..8 {
+            if !self.layouts.contains_key(&slot) {
+                self.layouts.insert(slot, entry);
+                return slot;
+            }
+            slot = slot.wrapping_add(1);
+        }
+        self.layouts.insert(hash, entry);
+        hash
+    }
+
+    /// Shapes once and caches both `(logical_w, logical_h)` and physical glyph offsets.
+    /// Single-line runs are stored under `max_w_px = -1` so `measure` and `layout_text_instances`
+    /// share the exact same entry with zero duplicate shaping.
+    fn get_or_shape(
+        &mut self,
+        text: &str,
+        font_size: f32,
+        bold: bool,
+        mono: bool,
+        max_width_logical: Option<f32>,
+    ) -> u64 {
+        let scale = self.scale_factor;
+        let font_bits = font_size.to_bits();
+
+        // Fast-path: check unconstrained single-line entry first (`max_w_px = -1`).
+        let unlim_hash = key_hash(text, font_bits, bold, mono, -1);
+        if let Some(slot) = self.find_slot(unlim_hash, text, font_bits, bold, mono, -1) {
+            let fits_constraint = match max_width_logical {
+                Some(limit) => self.layouts[&slot].logical_w <= limit + 1.0,
+                None => true,
+            };
+            if fits_constraint {
+                return slot;
+            }
+        }
+
+        let max_w_px = max_width_logical
+            .map(|w| (w * scale).round() as i32)
+            .unwrap_or(-1);
+        if max_w_px != -1 {
+            let constrained_hash = key_hash(text, font_bits, bold, mono, max_w_px);
+            if let Some(slot) =
+                self.find_slot(constrained_hash, text, font_bits, bold, mono, max_w_px)
+            {
+                return slot;
+            }
+        }
+
+        let font_px = (font_size * scale).max(6.0);
+        let line_h = (font_px * 1.35).ceil();
+        let max_w_phys = max_width_logical.map(|w| w * scale);
+
+        let mut buffer = Buffer::new(&mut self.atlas.font_system, Metrics::new(font_px, line_h));
+        buffer.set_size(&mut self.atlas.font_system, max_w_phys, None);
+        let attrs = make_attrs(bold, mono);
+        let shaping = if text.is_ascii() {
+            Shaping::Basic
+        } else {
+            Shaping::Advanced
+        };
+        buffer.set_text(&mut self.atlas.font_system, text, attrs, shaping);
+        buffer.shape_until_scroll(&mut self.atlas.font_system, false);
+        self.shape_calls += 1;
+
+        let mut phys_w = 0.0f32;
+        let mut phys_h = 0.0f32;
+        let mut run_count = 0usize;
+        let mut glyphs = Vec::new();
+
+        for run in buffer.layout_runs() {
+            run_count += 1;
+            phys_w = phys_w.max(run.line_w);
+            phys_h = phys_h.max(run.line_top + run.line_height);
+            for glyph in run.glyphs.iter() {
+                let physical = glyph.physical((0.0, run.line_y), 1.0);
+                glyphs.push(ShapedGlyph {
+                    cache_key: physical.cache_key,
+                    x: physical.x,
+                    y: physical.y,
+                });
+            }
+        }
+
+        let min_line_h = (font_size * 1.35).ceil();
+        let logical_w = (phys_w / scale).ceil().max(1.0);
+        let logical_h = (phys_h / scale).ceil().max(min_line_h);
+
+        let wrapped = run_count > 1;
+        let stored_max_w = if wrapped { max_w_px } else { -1 };
+        let store_hash = if stored_max_w == -1 {
+            unlim_hash
+        } else {
+            key_hash(text, font_bits, bold, mono, stored_max_w)
+        };
+
+        let entry = CachedTextLayout {
+            text: text.into(),
+            font_bits,
+            bold,
+            mono,
+            max_w_px: stored_max_w,
+            logical_w,
+            logical_h,
+            glyphs,
+        };
+        self.insert_layout(store_hash, entry)
+    }
+
+    pub fn layout_text_instances(
+        &mut self,
+        cmd: &TextCmd,
+        scale_factor: f32,
+        out: &mut Vec<TexInstance>,
+    ) {
+        if cmd.text.is_empty() {
+            return;
+        }
+        self.set_scale_factor(scale_factor);
+        let max_w_logical = if cmd.rect.w > 1.0 {
+            Some(cmd.rect.w + 2.0)
+        } else {
+            None
+        };
+        let slot = self.get_or_shape(&cmd.text, cmd.font_size, cmd.bold, cmd.mono, max_w_logical);
+
+        let scale = self.scale_factor;
+        let ox = (cmd.rect.x * scale).round() as i32;
+        let oy = (cmd.rect.y * scale).round() as i32;
+        let tint = cmd.color.to_array();
+        let clip_rect = [
+            cmd.clip_rect.x * scale,
+            cmd.clip_rect.y * scale,
+            cmd.clip_rect.w * scale,
+            cmd.clip_rect.h * scale,
+        ];
+
+        // Disjoint field borrows: &self.layouts and &mut self.atlas compile cleanly with zero inner HashMap probes.
+        if let Some(cached) = self.layouts.get(&slot) {
+            for g in &cached.glyphs {
+                if let Some(entry) = self.atlas.get_or_rasterize(g.cache_key) {
+                    if entry.width == 0 || entry.height == 0 {
+                        continue;
+                    }
+                    let gx = (ox + g.x + entry.left) as f32;
+                    let gy = (oy + g.y - entry.top) as f32;
+                    out.push(TexInstance {
+                        rect: [gx, gy, entry.width as f32, entry.height as f32],
+                        uv_rect: entry.uv,
+                        tint,
+                        clip_rect,
+                        mode: 1,
+                        _pad: [0; 3],
+                    });
+                }
+            }
+        }
+    }
+}
+
 impl TextMeasurer for TextEngine {
     fn measure(
         &mut self,
@@ -302,38 +468,27 @@ impl TextMeasurer for TextEngine {
         if text.is_empty() {
             return (0.0, (font_size * 1.35).ceil());
         }
-        let max_w_px = max_width.map(|w| w.round() as i32).unwrap_or(-1);
-        let key = MeasureKey {
-            text: text.to_string(),
-            font_bits: font_size.to_bits(),
-            bold,
-            mono,
-            max_w_px,
-        };
-        if let Some(&cached) = self.measure_cache.get(&key) {
-            return cached;
-        }
-        if self.measure_cache.len() >= MAX_CACHE_ENTRIES {
-            self.measure_cache.clear();
-        }
-
-        let line_h = (font_size * 1.35).ceil();
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_h));
-        buffer.set_size(&mut self.font_system, max_width, None);
-        let attrs = make_attrs(bold, mono);
-        buffer.set_text(&mut self.font_system, text, attrs, Shaping::Advanced);
-        buffer.shape_until_scroll(&mut self.font_system, false);
-
-        let mut w = 0.0f32;
-        let mut h = 0.0f32;
-        for run in buffer.layout_runs() {
-            w = w.max(run.line_w);
-            h = h.max(run.line_top + run.line_height);
-        }
-        let dims = (w.ceil().max(1.0), h.ceil().max(line_h));
-        self.measure_cache.insert(key, dims);
-        dims
+        let slot = self.get_or_shape(text, font_size, bold, mono, max_width);
+        let entry = &self.layouts[&slot];
+        (entry.logical_w, entry.logical_h)
     }
+}
+
+#[inline]
+fn key_hash(text: &str, font_bits: u32, bold: bool, mono: bool, max_w_px: i32) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in text.as_bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    let flags = ((bold as u32) << 1) | (mono as u32);
+    for v in [font_bits, max_w_px as u32, flags] {
+        for b in v.to_le_bytes() {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
 }
 
 fn make_attrs<'a>(bold: bool, mono: bool) -> Attrs<'a> {

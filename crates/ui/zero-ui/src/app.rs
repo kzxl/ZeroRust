@@ -153,6 +153,7 @@ struct RunnerState<A: ZApplication> {
     last_drag_pos: (f32, f32),
     last_frame_at: Instant,
     frame_index: u64,
+    layout_dirty: bool,
 }
 
 impl<A: ZApplication> RunnerState<A> {
@@ -210,6 +211,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 self.window = Some(win);
                 self.app.on_init(&mut self.ctx);
                 self.flush_gpu_resources();
+                self.layout_dirty = true;
                 self.request_redraw();
             }
             Err(err) => eprintln!("[ZeroUI] Window creation failed: {err}"),
@@ -228,6 +230,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 if let Some(ref mut gpu) = self.gpu {
                     gpu.resize(size.width, size.height);
                 }
+                self.layout_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -246,11 +249,13 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     self.last_drag_pos = (lx, ly);
                     self.app
                         .update(AppEvent::MouseDrag { dx, dy }, &mut self.ctx);
+                    self.layout_dirty = true;
                     self.request_redraw();
                 } else {
                     let new_hover = self.tree.hit_test(lx, ly);
                     if new_hover != self.hovered_action {
                         self.hovered_action = new_hover;
+                        // Paint-only hover update: skip view() + Flexbox relayout.
                         self.request_redraw();
                     }
                 }
@@ -264,6 +269,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                             {
                                 self.app.update(AppEvent::Click(action), &mut self.ctx);
                                 self.flush_gpu_resources();
+                                self.layout_dirty = true;
                                 self.request_redraw();
                             } else {
                                 self.dragging = true;
@@ -289,12 +295,14 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     },
                     &mut self.ctx,
                 );
+                self.layout_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
                 self.app
                     .update(AppEvent::DroppedFile(path), &mut self.ctx);
                 self.flush_gpu_resources();
+                self.layout_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -313,6 +321,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                                 }
                             }
                             self.flush_gpu_resources();
+                            self.layout_dirty = true;
                         }
                         self.request_redraw();
                     }
@@ -336,15 +345,21 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 } else {
                     (self.init_width as f32, self.init_height as f32, 1.0)
                 };
+                self.text_engine.set_scale_factor(scale);
 
-                let t_view = Instant::now();
-                let root = self.app.view(&self.ctx);
-                let view_ms = t_view.elapsed().as_secs_f64() * 1000.0;
+                let mut view_ms = 0.0;
+                let mut layout_ms = 0.0;
+                if self.layout_dirty || self.ctx.continuous_redraw || self.tree.node_count() == 0 {
+                    let t_view = Instant::now();
+                    let root = self.app.view(&self.ctx);
+                    view_ms = t_view.elapsed().as_secs_f64() * 1000.0;
 
-                let t_layout = Instant::now();
-                self.tree
-                    .build_and_layout(root, lw, lh, &mut self.text_engine);
-                let layout_ms = t_layout.elapsed().as_secs_f64() * 1000.0;
+                    let t_layout = Instant::now();
+                    self.tree
+                        .build_and_layout(root, lw, lh, &mut self.text_engine);
+                    layout_ms = t_layout.elapsed().as_secs_f64() * 1000.0;
+                    self.layout_dirty = false;
+                }
 
                 let t_collect = Instant::now();
                 self.tree.collect_draw_list(
@@ -461,6 +476,7 @@ pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> 
         last_drag_pos: (0.0, 0.0),
         last_frame_at: Instant::now(),
         frame_index: 0,
+        layout_dirty: true,
     };
     event_loop
         .run_app(&mut state)

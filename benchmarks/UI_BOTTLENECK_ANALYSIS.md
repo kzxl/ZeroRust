@@ -100,3 +100,25 @@ Wall frame time: **5.955 ms avg** (`P50: 5.807 ms`, `P95: 8.086 ms`, **167.9 FPS
 | **P1 (Architecture)** | 4. Z-index / Paint-Layer run batching (flush `(quad, tex)` batches per z-layer) + built-in `z_scroll_view` primitive | Correct overlays (`z_select` popups, modals, tooltips, nested scroll) | Unlocks full desktop window/popup composition while keeping <10 draw calls |
 | **P1 (Startup/RAM)** | 5. `wgpu::PipelineCache` persistence on disk + lazy/subset font loading (`FontSystem::new_with_locale_and_db` with UI font priority) + async shell splash readiness | `gpu_init_ms` (`180 ms`) + `font_init_ms` (`52 ms`) + RAM (`240 MB`) | Reduces cold startup toward **<150–180 ms** and lowers idle font memory |
 | **P2 (Desktop Parity)** | 6. Rich text selection/caret editing + OS clipboard (`arboard`), IME composition pre-edit (`WindowEvent::Ime`), and accessibility (`accesskit`) | Enterprise ERP form parity with WinForms/WPF | Production readiness for full `ZView` / SCADA / ERP desktop migration |
+
+---
+
+## 4. P0 Optimization Verification (Before vs After)
+
+Implemented in commit `P0` across:
+- [`crates/ui/zero-ui-render/src/text.rs`](../crates/ui/zero-ui-render/src/text.rs): unified single-pass `CachedTextLayout` (`measure` populates glyph positions so `layout_text_instances` never re-shapes), FNV-1a zero-alloc `&str` lookup, ASCII `Shaping::Basic` fast path, and horizontal dirty-band atlas tracking (`DirtyAtlasSlice`).
+- [`crates/ui/zero-ui-render/src/gpu.rs`](../crates/ui/zero-ui-render/src/gpu.rs): reusable scratch `Vec` buffers (`quad_scratch`, `wire_scratch`, `text_scratch`) and sub-rect `write_texture` atlas uploads.
+- [`crates/ui/zero-ui-core/src/tree.rs`](../crates/ui/zero-ui-core/src/tree.rs): zero child `Vec` allocation for leaf nodes.
+- [`crates/ui/zero-ui/src/app.rs`](../crates/ui/zero-ui/src/app.rs): paint-only hover fast path (`CursorMoved` skips `view()` + `taffy` relayout when `layout_dirty == false`).
+
+| Scenario / Metric | Before P0 | After P0 | Delta |
+| --- | ---: | ---: | --- |
+| **`grid10k` Wall Frame Time (120f)** | `5.955 ms` (`167.9 FPS`) | **`3.077 ms` (`325.0 FPS`)** | **1.94x faster (-48.3%)** |
+| **`grid10k` P95 Frame Time** | `8.086 ms` | **`4.822 ms`** | **-40.4%** |
+| **`grid10k` `layout_ms`** | `4.4032 ms` | **`1.2215 ms`** | **3.60x faster (-72.3%)** |
+| **`grid10k` `text_layout_ms`** | `1.0578 ms` | **`0.0984 ms`** | **10.75x faster (-90.7%)** |
+| **`controls` Wall Frame Time (120f)** | `4.639 ms` (`215.5 FPS`) | **`4.385 ms` (`228.1 FPS`)** | **-5.5%** |
+| **`controls` `text_layout_ms`** | `0.2158 ms` | **`0.1213 ms`** | **1.78x faster (-43.8%)** |
+| **Test Suite (`zero-ui* --all-targets`)** | `8/8` passed | **`10/10` passed** | Added single-pass & dirty-band proofs |
+
+> **Empirical conclusion after P0**: Text double-shaping is eliminated (`text_layout_ms <= 0.12 ms`), leaving `taffy.clear()` full-tree relayout (`controls` `layout_ms = 3.5936 ms`, `87.3%` of CPU pipeline) and `acquire_ms` DX12 swapchain wait (`1.2685 ms` in `grid10k` now that CPU dropped below GPU cadence) as the dominant remaining opportunities for **P1** (incremental retained `UiTree` + Z-layer batching + `PipelineCache`).

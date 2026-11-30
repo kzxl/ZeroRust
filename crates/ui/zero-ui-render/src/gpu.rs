@@ -209,6 +209,9 @@ pub struct GpuRenderer {
     quad_vb: Option<(wgpu::Buffer, usize)>,
     text_vb: Option<(wgpu::Buffer, usize)>,
     wire_vb: Option<(wgpu::Buffer, usize)>,
+    quad_scratch: Vec<QuadInstance>,
+    wire_scratch: Vec<QuadInstance>,
+    text_scratch: Vec<TexInstance>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
 }
@@ -398,6 +401,9 @@ impl GpuRenderer {
             quad_vb: None,
             text_vb: None,
             wire_vb: None,
+            quad_scratch: Vec::with_capacity(512),
+            wire_scratch: Vec::with_capacity(128),
+            text_scratch: Vec::with_capacity(2048),
             images: HashMap::new(),
             next_image_id: 1,
         })
@@ -552,69 +558,67 @@ impl GpuRenderer {
             }),
         );
 
-        let quad_instances: Vec<QuadInstance> = draw_list
-            .quads
-            .iter()
-            .map(|q| QuadInstance {
-                rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
-                bg_color: q.bg_color.to_array(),
-                border_color: q.border_color.to_array(),
-                clip_rect: [
-                    q.clip_rect.x * scale,
-                    q.clip_rect.y * scale,
-                    q.clip_rect.w * scale,
-                    q.clip_rect.h * scale,
-                ],
-                params: [q.corner_radius * scale, q.border_width * scale, 0.0, 0.0],
-            })
-            .collect();
+        self.quad_scratch.clear();
+        self.quad_scratch.extend(draw_list.quads.iter().map(|q| QuadInstance {
+            rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
+            bg_color: q.bg_color.to_array(),
+            border_color: q.border_color.to_array(),
+            clip_rect: [
+                q.clip_rect.x * scale,
+                q.clip_rect.y * scale,
+                q.clip_rect.w * scale,
+                q.clip_rect.h * scale,
+            ],
+            params: [q.corner_radius * scale, q.border_width * scale, 0.0, 0.0],
+        }));
 
-        let wireframe_instances: Vec<QuadInstance> = draw_list
-            .wireframes
-            .iter()
-            .map(|q| QuadInstance {
-                rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
-                bg_color: q.bg_color.to_array(),
-                border_color: q.border_color.to_array(),
-                clip_rect: [
-                    q.clip_rect.x * scale,
-                    q.clip_rect.y * scale,
-                    q.clip_rect.w * scale,
-                    q.clip_rect.h * scale,
-                ],
-                params: [0.0, 1.0, 0.0, 0.0],
-            })
-            .collect();
-        timings.quad_count = quad_instances.len();
+        self.wire_scratch.clear();
+        self.wire_scratch.extend(draw_list.wireframes.iter().map(|q| QuadInstance {
+            rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
+            bg_color: q.bg_color.to_array(),
+            border_color: q.border_color.to_array(),
+            clip_rect: [
+                q.clip_rect.x * scale,
+                q.clip_rect.y * scale,
+                q.clip_rect.w * scale,
+                q.clip_rect.h * scale,
+            ],
+            params: [0.0, 1.0, 0.0, 0.0],
+        }));
+        timings.quad_count = self.quad_scratch.len();
         timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;
 
         let t_text = std::time::Instant::now();
-        let mut text_instances = Vec::with_capacity(draw_list.texts.len() * 12);
+        self.text_scratch.clear();
         for t in &draw_list.texts {
-            text_engine.layout_text_instances(t, scale, &mut text_instances);
+            text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
         }
-        timings.text_instance_count = text_instances.len();
+        timings.text_instance_count = self.text_scratch.len();
         timings.text_layout_ms = t_text.elapsed().as_secs_f64() * 1000.0;
 
         let t_atlas = std::time::Instant::now();
-        if let Some(atlas_bytes) = text_engine.take_dirty_atlas() {
+        if let Some(slice) = text_engine.take_dirty_atlas_rect() {
             timings.atlas_uploaded = true;
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.atlas_texture,
                     mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: slice.y_offset,
+                        z: 0,
+                    },
                     aspect: wgpu::TextureAspect::All,
                 },
-                atlas_bytes,
+                slice.bytes,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(ATLAS_SIZE * 4),
-                    rows_per_image: Some(ATLAS_SIZE),
+                    rows_per_image: Some(slice.height),
                 },
                 wgpu::Extent3d {
                     width: ATLAS_SIZE,
-                    height: ATLAS_SIZE,
+                    height: slice.height,
                     depth_or_array_layers: 1,
                 },
             );
@@ -627,21 +631,21 @@ impl GpuRenderer {
             &self.queue,
             &mut self.quad_vb,
             "Quad VB",
-            &quad_instances,
+            &self.quad_scratch,
         );
         let has_wires = upload_instances(
             &self.device,
             &self.queue,
             &mut self.wire_vb,
             "Wire VB",
-            &wireframe_instances,
+            &self.wire_scratch,
         );
         let has_texts = upload_instances(
             &self.device,
             &self.queue,
             &mut self.text_vb,
             "Text VB",
-            &text_instances,
+            &self.text_scratch,
         );
 
         let img_vbs: Vec<(ImageHandle, wgpu::Buffer)> = draw_list
@@ -719,7 +723,7 @@ impl GpuRenderer {
                     pass.set_pipeline(&self.quad_pipeline);
                     pass.set_bind_group(0, &self.globals_bind_group, &[]);
                     pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..quad_instances.len() as u32);
+                    pass.draw(0..6, 0..self.quad_scratch.len() as u32);
                 }
             }
 
@@ -739,7 +743,7 @@ impl GpuRenderer {
                     pass.set_bind_group(0, &self.globals_bind_group, &[]);
                     pass.set_bind_group(1, &self.atlas_bind_group, &[]);
                     pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..text_instances.len() as u32);
+                    pass.draw(0..6, 0..self.text_scratch.len() as u32);
                 }
             }
 
@@ -748,7 +752,7 @@ impl GpuRenderer {
                     pass.set_pipeline(&self.quad_pipeline);
                     pass.set_bind_group(0, &self.globals_bind_group, &[]);
                     pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..wireframe_instances.len() as u32);
+                    pass.draw(0..6, 0..self.wire_scratch.len() as u32);
                 }
             }
         }
