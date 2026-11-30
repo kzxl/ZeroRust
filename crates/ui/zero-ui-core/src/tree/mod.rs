@@ -6,7 +6,7 @@ pub use paint::compute_image_rect;
 use crate::a11y::A11yProps;
 use crate::draw::Rect;
 use crate::element::{ActionId, Element, ElementKind};
-use crate::style::{Align, FlexDir, Justify, Length, Overflow, Style};
+use crate::style::{Align, FlexDir, Justify, Length, Overflow, PositionMode, Style};
 use taffy::prelude::*;
 
 pub trait TextMeasurer {
@@ -46,6 +46,7 @@ pub struct ReconcileStats {
     pub removed_nodes: usize,
     pub layout_dirty_nodes: usize,
     pub memo_skipped_subtrees: usize,
+    pub partial_relayouts: usize,
     pub layout_skipped: bool,
 }
 
@@ -111,8 +112,15 @@ impl UiTree {
         let vh = viewport_h.max(1.0);
         let mut stats = ReconcileStats::default();
 
-        let (root_idx, any_dirty) = if let Some(existing_root) = self.root_idx {
-            let dirty = self.reconcile_node(existing_root, root, measurer, &mut stats);
+        let mut dirty_boundaries: Vec<usize> = Vec::new();
+        let (root_idx, root_dirty) = if let Some(existing_root) = self.root_idx {
+            let dirty = self.reconcile_node(
+                existing_root,
+                root,
+                measurer,
+                &mut stats,
+                &mut dirty_boundaries,
+            );
             (existing_root, dirty)
         } else {
             let idx = self.insert_element(root, measurer, &mut stats);
@@ -123,59 +131,56 @@ impl UiTree {
         let viewport_changed =
             (vw - self.last_viewport.0).abs() > 0.01 || (vh - self.last_viewport.1).abs() > 0.01;
 
-        if !any_dirty && !viewport_changed {
+        if !root_dirty && !viewport_changed && dirty_boundaries.is_empty() {
             stats.layout_skipped = true;
             self.last_stats = stats;
             return;
         }
 
-        let root_taffy = self.nodes[root_idx]
-            .as_ref()
-            .expect("root node present")
-            .taffy_id;
-        let avail = Size {
-            width: AvailableSpace::Definite(vw),
-            height: AvailableSpace::Definite(vh),
-        };
-
-        let nodes_ref = &self.nodes;
-        let _ = self.taffy.compute_layout_with_measure(
-            root_taffy,
-            avail,
-            |known_dims, avail_space, _node_id, node_ctx, _style| {
-                if let (Some(w), Some(h)) = (known_dims.width, known_dims.height) {
-                    return Size {
-                        width: w,
-                        height: h,
-                    };
-                }
-                let Some(idx_ref) = node_ctx else {
-                    return Size::ZERO;
+        if root_dirty || viewport_changed {
+            let root_taffy = self.nodes[root_idx]
+                .as_ref()
+                .expect("root node present")
+                .taffy_id;
+            let avail = Size {
+                width: AvailableSpace::Definite(vw),
+                height: AvailableSpace::Definite(vh),
+            };
+            let nodes_ref = &self.nodes;
+            let _ = self.taffy.compute_layout_with_measure(
+                root_taffy,
+                avail,
+                |known_dims, avail_space, _node_id, node_ctx, _style| {
+                    measure_taffy_leaf(known_dims, avail_space, node_ctx.as_deref(), nodes_ref, measurer)
+                },
+            );
+            self.flatten_rects(root_idx, 0.0, 0.0);
+        } else {
+            dirty_boundaries.sort_unstable();
+            dirty_boundaries.dedup();
+            stats.partial_relayouts = dirty_boundaries.len();
+            for &b_idx in &dirty_boundaries {
+                let Some(b_node) = self.nodes[b_idx].as_ref() else {
+                    continue;
                 };
-                let idx = *idx_ref;
-                let Some(node) = nodes_ref.get(idx).and_then(|n| n.as_ref()) else {
-                    return Size::ZERO;
+                let b_taffy = b_node.taffy_id;
+                let b_rect = self.rects[b_idx];
+                let avail = Size {
+                    width: AvailableSpace::Definite(b_rect.w.max(1.0)),
+                    height: AvailableSpace::Definite(b_rect.h.max(1.0)),
                 };
-                match &node.kind {
-                    ElementKind::Text(txt) => {
-                        let st = &node.style;
-                        let max_w = match (known_dims.width, avail_space.width) {
-                            (Some(w), _) => Some(w),
-                            (None, AvailableSpace::Definite(w)) => Some(w),
-                            _ => None,
-                        };
-                        let (mw, mh) = measurer.measure(txt, st.font_size, st.bold, st.mono, max_w);
-                        Size {
-                            width: known_dims.width.unwrap_or(mw),
-                            height: known_dims.height.unwrap_or(mh),
-                        }
-                    }
-                    _ => Size::ZERO,
-                }
-            },
-        );
+                let nodes_ref = &self.nodes;
+                let _ = self.taffy.compute_layout_with_measure(
+                    b_taffy,
+                    avail,
+                    |known_dims, avail_space, _node_id, node_ctx, _style| {
+                        measure_taffy_leaf(known_dims, avail_space, node_ctx.as_deref(), nodes_ref, measurer)
+                    },
+                );
+                self.flatten_rects_from_boundary(b_idx, b_rect);
+            }
+        }
 
-        self.flatten_rects(root_idx, 0.0, 0.0);
         self.last_viewport = (vw, vh);
         self.last_stats = stats;
     }
@@ -262,6 +267,7 @@ impl UiTree {
         mut el: Element,
         measurer: &mut dyn TextMeasurer,
         stats: &mut ReconcileStats,
+        dirty_boundaries: &mut Vec<usize>,
     ) -> bool {
         if let Some(new_key) = el.memo_key {
             if self.nodes[idx].as_ref().and_then(|n| n.memo_key) == Some(new_key) {
@@ -273,7 +279,7 @@ impl UiTree {
         stats.reused_nodes += 1;
         let new_children = std::mem::take(&mut el.children);
 
-        let (taffy_id, mut dirty, old_children_len) = {
+        let (taffy_id, self_dirty, old_children_len) = {
             let node = self.nodes[idx].as_mut().expect("reconcile node exists");
             let mut node_dirty = false;
 
@@ -364,12 +370,13 @@ impl UiTree {
         let new_len = new_children.len();
         let common = old_children_len.min(new_len);
         let mut iter = new_children.into_iter();
+        let mut inner_dirty = false;
 
         for pos in 0..common {
             let child_el = iter.next().unwrap();
             let c_idx = self.nodes[idx].as_ref().unwrap().children[pos];
-            if self.reconcile_node(c_idx, child_el, measurer, stats) {
-                dirty = true;
+            if self.reconcile_node(c_idx, child_el, measurer, stats, dirty_boundaries) {
+                inner_dirty = true;
             }
         }
 
@@ -405,11 +412,21 @@ impl UiTree {
                 .map(|&c_idx| self.nodes[c_idx].as_ref().unwrap().taffy_id)
                 .collect();
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
-            dirty = true;
+            inner_dirty = true;
             stats.layout_dirty_nodes += 1;
         }
 
-        dirty
+        if !self_dirty && inner_dirty {
+            let is_boundary = self.nodes[idx]
+                .as_ref()
+                .is_some_and(|n| is_relayout_boundary(n, self.rects[idx]));
+            if is_boundary {
+                dirty_boundaries.push(idx);
+                return false;
+            }
+        }
+
+        self_dirty || inner_dirty
     }
 
     fn flatten_rects(&mut self, idx: usize, parent_x: f32, parent_y: f32) {
@@ -432,6 +449,67 @@ impl UiTree {
             self.flatten_rects(c_idx, abs.x, child_origin_y);
         }
     }
+
+    fn flatten_rects_from_boundary(&mut self, idx: usize, boundary_rect: Rect) {
+        let (scroll_y, child_count) = {
+            let node = self.nodes[idx].as_ref().expect("boundary node exists");
+            (node.style.scroll_y, node.children.len())
+        };
+        self.rects[idx] = boundary_rect;
+        let child_origin_y = boundary_rect.y - scroll_y;
+        for c in 0..child_count {
+            let c_idx = self.nodes[idx].as_ref().unwrap().children[c];
+            self.flatten_rects(c_idx, boundary_rect.x, child_origin_y);
+        }
+    }
+}
+
+#[inline]
+fn is_relayout_boundary(node: &ArenaNode, rect: Rect) -> bool {
+    matches!(node.kind, ElementKind::Container)
+        && rect.w > 0.0
+        && rect.h > 0.0
+        && (node.style.contain_layout
+            || (matches!(node.style.width, Length::Px(_))
+                && matches!(node.style.height, Length::Px(_))))
+}
+
+fn measure_taffy_leaf(
+    known_dims: Size<Option<f32>>,
+    avail_space: Size<AvailableSpace>,
+    node_ctx: Option<&usize>,
+    nodes_ref: &[Option<ArenaNode>],
+    measurer: &mut dyn TextMeasurer,
+) -> Size<f32> {
+    if let (Some(w), Some(h)) = (known_dims.width, known_dims.height) {
+        return Size {
+            width: w,
+            height: h,
+        };
+    }
+    let Some(idx_ref) = node_ctx else {
+        return Size::ZERO;
+    };
+    let idx = *idx_ref;
+    let Some(node) = nodes_ref.get(idx).and_then(|n| n.as_ref()) else {
+        return Size::ZERO;
+    };
+    match &node.kind {
+        ElementKind::Text(txt) => {
+            let st = &node.style;
+            let max_w = match (known_dims.width, avail_space.width) {
+                (Some(w), _) => Some(w),
+                (None, AvailableSpace::Definite(w)) => Some(w),
+                _ => None,
+            };
+            let (mw, mh) = measurer.measure(txt, st.font_size, st.bold, st.mono, max_w);
+            Size {
+                width: known_dims.width.unwrap_or(mw),
+                height: known_dims.height.unwrap_or(mh),
+            }
+        }
+        _ => Size::ZERO,
+    }
 }
 
 fn to_dim(len: Length) -> Dimension {
@@ -442,9 +520,26 @@ fn to_dim(len: Length) -> Dimension {
     }
 }
 
+fn to_inset(v: Option<f32>) -> LengthPercentageAuto {
+    match v {
+        Some(px) => LengthPercentageAuto::Length(px),
+        None => LengthPercentageAuto::Auto,
+    }
+}
+
 fn to_taffy_style(st: &Style) -> taffy::Style {
     taffy::Style {
         display: Display::Flex,
+        position: match st.position {
+            PositionMode::Relative => taffy::Position::Relative,
+            PositionMode::Absolute => taffy::Position::Absolute,
+        },
+        inset: taffy::Rect {
+            top: to_inset(st.inset_top),
+            right: to_inset(st.inset_right),
+            bottom: to_inset(st.inset_bottom),
+            left: to_inset(st.inset_left),
+        },
         flex_direction: match st.direction {
             FlexDir::Row => FlexDirection::Row,
             FlexDir::Column => FlexDirection::Column,

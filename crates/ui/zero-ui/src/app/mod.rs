@@ -64,6 +64,7 @@ pub struct UiContext {
     pub continuous_redraw: bool,
     pub present_mode: &'static str,
     pub modifiers: KeyModifiers,
+    pub focused_action: Option<ActionId>,
     pub startup_profile: StartupProfile,
     pub last_frame_profile: FrameProfile,
     pub(super) should_exit: bool,
@@ -90,6 +91,7 @@ impl UiContext {
             continuous_redraw: false,
             present_mode: "None",
             modifiers: KeyModifiers::default(),
+            focused_action: None,
             startup_profile: StartupProfile::default(),
             last_frame_profile: FrameProfile::default(),
             should_exit: false,
@@ -102,6 +104,15 @@ impl UiContext {
 
     pub fn set_continuous_redraw(&mut self, enabled: bool) {
         self.continuous_redraw = enabled;
+    }
+
+    pub fn set_focus(&mut self, action: Option<ActionId>) {
+        self.focused_action = action;
+    }
+
+    #[inline]
+    pub fn is_focused(&self, action: ActionId) -> bool {
+        self.focused_action == Some(action)
     }
 
     pub fn request_exit(&mut self) {

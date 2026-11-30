@@ -1,4 +1,6 @@
-use zero_ui_core::{box_el, col, row, spacer, text, A11yRole, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{
+    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, Element, ZTheme,
+};
 
 pub fn z_divider_v(theme: &ZTheme) -> Element {
     box_el().w(1.0).h(18.0).bg(theme.border_subtle)
@@ -142,7 +144,7 @@ pub fn z_breadcrumb(segments: &[(&str, Option<ActionId>)], theme: &ZTheme) -> El
         }
         bar = bar.child(node);
         if !is_last {
-            bar = bar.child(text("/").font_size(11.5).mono().color(theme.text_muted));
+            bar = bar.child(text_static("/").font_size(11.5).mono().color(theme.text_muted));
         }
     }
     bar
@@ -202,4 +204,47 @@ pub fn z_scroll_view(
         wrap = wrap.child(track);
     }
     wrap
+}
+
+/// Centered modal overlay floating at `z_index(100)` via `PositionMode::Absolute`.
+pub fn z_modal(
+    title: &str,
+    body: Element,
+    footer: Element,
+    backdrop_action: ActionId,
+    theme: &ZTheme,
+) -> Element {
+    let dialog = col()
+        .w(440.0)
+        .p(16.0)
+        .gap(12.0)
+        .rounded(10.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.border_default)
+        .z_index(101)
+        .a11y_role(A11yRole::Group)
+        .a11y_label(title)
+        .child(text(title).font_size(15.0).bold().color(theme.text_primary))
+        .child(z_divider_h(theme))
+        .child(body)
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .items_center()
+                .child(footer),
+        );
+
+    box_el()
+        .absolute()
+        .top(0.0)
+        .left(0.0)
+        .fill()
+        .z_index(100)
+        .bg(Color::rgba_u8(15, 23, 42, 128))
+        .items_center()
+        .justify_center()
+        .on_click(backdrop_action)
+        .child(dialog)
 }

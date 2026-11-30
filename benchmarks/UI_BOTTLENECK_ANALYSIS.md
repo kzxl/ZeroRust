@@ -184,3 +184,29 @@ Implemented across:
 | **500 Controls Memoized (`controls_memo`)** | — | `2.262 ms` (`442.1 FPS`) | **`2.875 ms` (`347.9 FPS`, `P50 = 2.346 ms`)** | **`P50` within 1.3% of P2** (`layout_ms = 0.7097 ms`) |
 | **500 Controls Full-Mutate (`controls`)** | `4.639 ms` (`215.5 FPS`) | `3.678 ms` (`271.9 FPS`) | **`4.963 ms` (`201.5 FPS`, `P50 = 4.604 ms`)** | **`P50 = 4.604 ms`** (live AccessKit UIA active) |
 | **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `17/17` | **`19/19` passed** | Added UIA snapshot pruning & AccessKit mapping proofs |
+
+---
+
+## 8. P4 Comprehensive Optimization & Desktop Architecture Verification
+
+Implemented across:
+- [`crates/ui/zero-ui-core/src/style.rs`](../crates/ui/zero-ui-core/src/style.rs), [`element.rs`](../crates/ui/zero-ui-core/src/element.rs), [`tree/mod.rs`](../crates/ui/zero-ui-core/src/tree/mod.rs), [`tree/paint.rs`](../crates/ui/zero-ui-core/src/tree/paint.rs), [`tree/a11y_snapshot.rs`](../crates/ui/zero-ui-core/src/tree/a11y_snapshot.rs):
+  - **Relayout Boundaries**: Fixed `Px×Px` and `.contain_layout()` containers trap descendant layout invalidations and solve local `taffy::compute_layout_with_measure` subtrees (`partial_relayouts`) without re-running root Flexbox.
+  - **`Cow<'static, str>` Zero-Alloc Static Text**: `text_static(&'static str)` avoids heap string allocations for static UI labels.
+  - **`PositionMode::Absolute` & `FocusManager` Tree Hooks**: Added `.absolute()` / `.top()` / `.right()` / `.bottom()` / `.left()`, `focusable_actions()`, `:focus-visible` quad ring rendering (`collect_draw_list_with_focus`), and `build_a11y_snapshot_with_focus`.
+- [`crates/ui/zero-ui-render/src/text.rs`](../crates/ui/zero-ui-render/src/text.rs), [`shader.wgsl`](../crates/ui/zero-ui-render/src/shader.wgsl), [`gpu/mod.rs`](../crates/ui/zero-ui-render/src/gpu/mod.rs), [`gpu/render.rs`](../crates/ui/zero-ui-render/src/gpu/render.rs):
+  - **`R8Unorm` 1-Byte Glyph Atlas**: Shrunk glyph atlas RAM/VRAM footprint **4x (`4 MB` → `1 MB`)** and fragment sampling to `.r` coverage (`first_atlas_ms`: `0.918 ms` → **`0.250 ms`**, `-72.8%`).
+  - **Selective Core Font Loading**: Loads 7 core Win32 UI fonts (`segoeui`, `segoeuib`, `consola`, `consolab`, `arial`, `arialbd`, `seguisym`) via `fontdb::Database` + `FontSystem::new_with_locale_and_db`, cutting `first_layout_ms` by **`4.24x`** (`4.585 ms` → **`1.082 ms`**) and reducing process working set.
+- [`crates/ui/zero-ui/src/a11y.rs`](../crates/ui/zero-ui/src/a11y.rs), [`app/mod.rs`](../crates/ui/zero-ui/src/app/mod.rs), [`app/runner.rs`](../crates/ui/zero-ui/src/app/runner.rs), [`widgets/{inputs,navigation,data}.rs`](../crates/ui/zero-ui/src/widgets/navigation.rs):
+  - **Incremental `A11yDiffCache`**: Emits delta-only `accesskit::TreeUpdate` (`tree: None`) after initial snapshot and skips clean frames completely (`None`).
+  - **Keyboard `Tab` / `Shift+Tab` Focus Cycle + Floating Overlays**: `UiContext.focused_action`, floating `.absolute().z_index(40)` `z_select` dropdowns (zero layout shift), and `.absolute().z_index(100)` `z_modal`.
+
+| Scenario / Metric | Baseline | After P3 | After P4 | Gain (vs P3 / vs Baseline) |
+| --- | ---: | ---: | ---: | --- |
+| **Cold/Warm Startup (`--profile`, med 5)** | `373.474 ms` | `184.643 ms` | **`191.074 ms`** (`174.15–216.09`) | **`1.95x` vs Base** (`first_layout = 1.082 ms`) |
+| **First Atlas Upload (`first_atlas_ms`)** | `1.643 ms` (with submit) | `0.918 ms` (med) | **`0.250 ms`** (`0.210–0.278`) | **`-72.8%` vs P3** (`R8Unorm` 1 MB atlas) |
+| **Startup RAM (`working_set_mb`)** | `240.16 MB` | `232.48 MB` | **`225.82 MB`** (`183.1 MB` priv) | **`-14.3 MB` vs Base** (`-6.7 MB` vs P3) |
+| **500 Controls (`--profile`, 120f)** | `4.639 ms` (`215.5 FPS`) | `4.963 ms` (`201.5 FPS`) | **`4.140 ms` (`241.6 FPS`, `P50 = 3.806 ms`)** | **`+19.9%` FPS vs P3** (`layout = 3.022 ms`) |
+| **500 Controls Memoized (`controls_memo`)** | — | `2.875 ms` (`347.9 FPS`) | **`2.623 ms` (`381.2 FPS`, `P50 = 2.233 ms`)** | **`layout = 0.4980 ms` (`-29.8%` vs P3)** |
+| **10k Virtual Grid (`--profile`, 120f)** | `5.955 ms` (`167.9 FPS`) | `2.467 ms` (`405.4 FPS`) | **`2.518 ms` (`397.1 FPS`, `P50 = 2.219 ms`)** | **`layout = 0.5448 ms` (`-87.6%` vs Base)** |
+| **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `19/19` | **`22/22` passed** | Zero failures, zero warnings |

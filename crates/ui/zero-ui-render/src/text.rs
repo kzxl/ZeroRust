@@ -67,7 +67,7 @@ pub struct DirtyAtlasSlice<'a> {
 struct GlyphAtlas {
     font_system: FontSystem,
     swash_cache: SwashCache,
-    atlas_rgba: Vec<u8>,
+    atlas_r8: Vec<u8>,
     atlas_dirty: bool,
     dirty_y_min: u32,
     dirty_y_max: u32,
@@ -77,12 +77,43 @@ struct GlyphAtlas {
     entries: HashMap<CacheKey, Option<AtlasEntry>>,
 }
 
+fn create_fast_font_system() -> FontSystem {
+    #[cfg(target_os = "windows")]
+    {
+        let mut db = cosmic_text::fontdb::Database::new();
+        let windir = std::env::var_os("WINDIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::path::PathBuf::from("C:\\Windows"));
+        let fonts_dir = windir.join("Fonts");
+        for file in [
+            "segoeui.ttf",
+            "segoeuib.ttf",
+            "consola.ttf",
+            "consolab.ttf",
+            "arial.ttf",
+            "arialbd.ttf",
+            "seguisym.ttf",
+        ] {
+            let p = fonts_dir.join(file);
+            if p.exists() {
+                let _ = db.load_font_file(&p);
+            }
+        }
+        db.set_sans_serif_family("Segoe UI");
+        db.set_monospace_family("Consolas");
+        if db.faces().count() >= 2 {
+            return FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+        }
+    }
+    FontSystem::new()
+}
+
 impl GlyphAtlas {
     fn new() -> Self {
         Self {
-            font_system: FontSystem::new(),
+            font_system: create_fast_font_system(),
             swash_cache: SwashCache::new(),
-            atlas_rgba: vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize],
+            atlas_r8: vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize],
             atlas_dirty: true,
             dirty_y_min: 0,
             dirty_y_max: ATLAS_SIZE,
@@ -103,13 +134,13 @@ impl GlyphAtlas {
         self.atlas_dirty = false;
         self.dirty_y_min = ATLAS_SIZE;
         self.dirty_y_max = 0;
-        let row_bytes = (ATLAS_SIZE * 4) as usize;
+        let row_bytes = ATLAS_SIZE as usize;
         let start = y0 as usize * row_bytes;
         let end = y1 as usize * row_bytes;
         Some(DirtyAtlasSlice {
             y_offset: y0,
             height: y1 - y0,
-            bytes: &self.atlas_rgba[start..end],
+            bytes: &self.atlas_r8[start..end],
         })
     }
 
@@ -118,7 +149,7 @@ impl GlyphAtlas {
             self.atlas_dirty = false;
             self.dirty_y_min = ATLAS_SIZE;
             self.dirty_y_max = 0;
-            Some(&self.atlas_rgba)
+            Some(&self.atlas_r8)
         } else {
             None
         }
@@ -147,7 +178,7 @@ impl GlyphAtlas {
         }
 
         if self.cursor_y + gh + 1 >= ATLAS_SIZE {
-            self.atlas_rgba.fill(0);
+            self.atlas_r8.fill(0);
             self.entries.clear();
             self.cursor_x = 1;
             self.cursor_y = 1;
@@ -179,11 +210,8 @@ impl GlyphAtlas {
                         } else {
                             image.data[src_i]
                         };
-                        let dst_i = (((ay + y) * ATLAS_SIZE + (ax + x)) as usize) * 4;
-                        self.atlas_rgba[dst_i] = 255;
-                        self.atlas_rgba[dst_i + 1] = 255;
-                        self.atlas_rgba[dst_i + 2] = 255;
-                        self.atlas_rgba[dst_i + 3] = alpha;
+                        let dst_i = ((ay + y) * ATLAS_SIZE + (ax + x)) as usize;
+                        self.atlas_r8[dst_i] = alpha;
                     }
                 }
             }
@@ -191,9 +219,8 @@ impl GlyphAtlas {
                 for y in 0..gh {
                     for x in 0..gw {
                         let src_i = ((y * gw + x) as usize) * 4;
-                        let dst_i = (((ay + y) * ATLAS_SIZE + (ax + x)) as usize) * 4;
-                        self.atlas_rgba[dst_i..dst_i + 4]
-                            .copy_from_slice(&image.data[src_i..src_i + 4]);
+                        let dst_i = ((ay + y) * ATLAS_SIZE + (ax + x)) as usize;
+                        self.atlas_r8[dst_i] = image.data[src_i + 3];
                     }
                 }
             }

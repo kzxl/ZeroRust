@@ -8,9 +8,10 @@ pub mod tree;
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
-    box_el, col, image_el, reuse_memo, row, spacer, text, ActionId, Element, ElementKind, ImageFit,
+    box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, Element,
+    ElementKind, ImageFit,
 };
-pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
+pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style};
 pub use theme::{Color, ZTheme};
 pub use tree::{compute_image_rect, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree};
 
@@ -277,5 +278,89 @@ mod tests {
             .unwrap();
         assert_eq!(chk.toggled, Some(true));
         assert_eq!(chk.action, Some(12));
+    }
+
+    #[test]
+    fn relayout_boundary_recomputes_only_dirty_fixed_subtree() {
+        let make_ui = |fill_w: f32| {
+            col()
+                .w(400.0)
+                .h(200.0)
+                .gap(8.0)
+                .child(
+                    // Outer container has auto height, sibling stays untouched
+                    row()
+                        .w(400.0)
+                        .h(30.0)
+                        .child(text_static("Static Header")),
+                )
+                .child(
+                    // Fixed Px x Px container acts as a relayout boundary
+                    row()
+                        .w(200.0)
+                        .h(20.0)
+                        .contain_layout()
+                        .child(box_el().w(fill_w).h(20.0).bg(Color::hex(0x0284C7))),
+                )
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(make_ui(60.0), 400.0, 200.0, &mut measurer);
+        assert_eq!(tree.last_reconcile_stats().partial_relayouts, 0);
+
+        // Mutating width inside the fixed boundary must NOT trigger full-tree relayout from root.
+        tree.build_and_layout(make_ui(140.0), 400.0, 200.0, &mut measurer);
+        let stats = tree.last_reconcile_stats();
+        assert_eq!(stats.partial_relayouts, 1);
+        assert!(!stats.layout_skipped);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 200.0), None, false, &mut dl);
+        assert_eq!(dl.quads.len(), 1);
+        assert!((dl.quads[0].rect.w - 140.0).abs() < 0.01);
+        assert!((dl.quads[0].rect.y - 38.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn absolute_positioning_and_focusable_order_work() {
+        let root = col()
+            .w(400.0)
+            .h(300.0)
+            .child(box_el().w(100.0).h(30.0).on_click(1))
+            .child(box_el().w(100.0).h(30.0).on_click(2))
+            .child(
+                box_el()
+                    .absolute()
+                    .top(50.0)
+                    .left(80.0)
+                    .w(120.0)
+                    .h(40.0)
+                    .z_index(30)
+                    .bg(Color::hex(0xFFFFFF))
+                    .on_click(99),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 400.0, 300.0, &mut measurer);
+
+        assert_eq!(tree.focusable_actions(), vec![1, 2, 99]);
+        assert_eq!(tree.hit_test(100.0, 60.0), Some(99));
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list_with_focus(
+            Rect::new(0.0, 0.0, 400.0, 300.0),
+            None,
+            Some(2),
+            Color::hex(0x0284C7),
+            false,
+            &mut dl,
+        );
+        // 1 filled quad (99) + 1 focus ring quad (on action 2)
+        assert_eq!(dl.quads.len(), 2);
+        assert_eq!(dl.quads[0].border_width, 2.0);
+        assert!((dl.quads[1].rect.x - 80.0).abs() < 0.01);
+        assert!((dl.quads[1].rect.y - 50.0).abs() < 0.01);
     }
 }

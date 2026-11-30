@@ -167,7 +167,7 @@ impl GpuRenderer {
                 slice.bytes,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(ATLAS_SIZE * 4),
+                    bytes_per_row: Some(ATLAS_SIZE),
                     rows_per_image: Some(slice.height),
                 },
                 wgpu::Extent3d {

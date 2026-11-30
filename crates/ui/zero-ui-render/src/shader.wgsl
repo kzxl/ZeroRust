@@ -160,7 +160,8 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
 
     var out_color = texel * vec4<f32>(srgb_to_linear(in.tint.rgb), in.tint.a);
     if (in.mode == 1u) {
-        out_color = vec4<f32>(srgb_to_linear(in.tint.rgb), texel.a * in.tint.a);
+        // Glyph atlas uses 1-byte `R8Unorm`, exposing coverage in `.r`.
+        out_color = vec4<f32>(srgb_to_linear(in.tint.rgb), texel.r * in.tint.a);
     }
     if (out_color.a <= 0.001) {
         discard;

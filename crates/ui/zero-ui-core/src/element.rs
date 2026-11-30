@@ -1,7 +1,8 @@
 use crate::a11y::{A11yProps, A11yRole};
 use crate::draw::ImageHandle;
-use crate::style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
+use crate::style::{Align, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style};
 use crate::theme::Color;
+use std::borrow::Cow;
 
 pub type ActionId = u64;
 
@@ -14,7 +15,7 @@ pub enum ImageFit {
 #[derive(Debug, Clone)]
 pub enum ElementKind {
     Container,
-    Text(String),
+    Text(Cow<'static, str>),
     Image {
         handle: ImageHandle,
         fit: ImageFit,
@@ -265,6 +266,36 @@ impl Element {
         self
     }
 
+    pub fn absolute(mut self) -> Self {
+        self.style.position = PositionMode::Absolute;
+        self
+    }
+
+    pub fn top(mut self, v: f32) -> Self {
+        self.style.inset_top = Some(v);
+        self
+    }
+
+    pub fn right(mut self, v: f32) -> Self {
+        self.style.inset_right = Some(v);
+        self
+    }
+
+    pub fn bottom(mut self, v: f32) -> Self {
+        self.style.inset_bottom = Some(v);
+        self
+    }
+
+    pub fn left(mut self, v: f32) -> Self {
+        self.style.inset_left = Some(v);
+        self
+    }
+
+    pub fn contain_layout(mut self) -> Self {
+        self.style.contain_layout = true;
+        self
+    }
+
     #[inline]
     fn a11y_mut(&mut self) -> &mut A11yProps {
         self.a11y.get_or_insert_with(|| Box::new(A11yProps::default()))
@@ -332,7 +363,15 @@ pub fn box_el() -> Element {
 
 #[inline]
 pub fn text(s: impl Into<String>) -> Element {
-    let mut el = Element::new(ElementKind::Text(s.into()));
+    let mut el = Element::new(ElementKind::Text(Cow::Owned(s.into())));
+    el.style.flex_shrink = 0.0;
+    el
+}
+
+/// Zero-allocation text node for compile-time `'static` labels.
+#[inline]
+pub fn text_static(s: &'static str) -> Element {
+    let mut el = Element::new(ElementKind::Text(Cow::Borrowed(s)));
     el.style.flex_shrink = 0.0;
     el
 }

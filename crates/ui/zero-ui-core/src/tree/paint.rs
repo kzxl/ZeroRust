@@ -5,6 +5,33 @@ use crate::style::Overflow;
 use crate::theme::Color;
 
 impl UiTree {
+    /// Collects visible interactive `on_click` action IDs in focus traversal order.
+    pub fn focusable_actions(&self) -> Vec<ActionId> {
+        let mut out = Vec::new();
+        if let Some(root) = self.root_idx {
+            self.collect_focusable_node(root, &mut out);
+        }
+        out
+    }
+
+    fn collect_focusable_node(&self, idx: usize, out: &mut Vec<ActionId>) {
+        let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
+            return;
+        };
+        let rect = self.rects[idx];
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        if let Some(action) = node.on_click {
+            if !out.contains(&action) {
+                out.push(action);
+            }
+        }
+        for &c_idx in &node.children {
+            self.collect_focusable_node(c_idx, out);
+        }
+    }
+
     /// Topmost interactive node hit-test prioritizing highest `z_index`, then reverse paint order.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<ActionId> {
         let root = self.root_idx?;
@@ -54,19 +81,50 @@ impl UiTree {
         inspector_enabled: bool,
         out: &mut DrawList,
     ) {
+        self.collect_draw_list_with_focus(
+            viewport,
+            hovered_action,
+            None,
+            Color::TRANSPARENT,
+            inspector_enabled,
+            out,
+        );
+    }
+
+    pub fn collect_draw_list_with_focus(
+        &self,
+        viewport: Rect,
+        hovered_action: Option<ActionId>,
+        focused_action: Option<ActionId>,
+        focus_ring_color: Color,
+        inspector_enabled: bool,
+        out: &mut DrawList,
+    ) {
         out.clear();
         out.node_count = self.live_count;
         if let Some(root) = self.root_idx {
-            self.collect_node(root, viewport, 0, hovered_action, inspector_enabled, out);
+            self.collect_node(
+                root,
+                viewport,
+                0,
+                hovered_action,
+                focused_action,
+                focus_ring_color,
+                inspector_enabled,
+                out,
+            );
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn collect_node(
         &self,
         idx: usize,
         clip: Rect,
         parent_z: i16,
         hovered_action: Option<ActionId>,
+        focused_action: Option<ActionId>,
+        focus_ring_color: Color,
         inspector_enabled: bool,
         out: &mut DrawList,
     ) {
@@ -151,6 +209,22 @@ impl UiTree {
             }
         }
 
+        if matches!((node.on_click, focused_action), (Some(a), Some(b)) if a == b)
+            && focus_ring_color.a > 0.001
+        {
+            out.push_quad(
+                QuadCmd {
+                    rect: Rect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 2.0, rect.h + 2.0),
+                    bg_color: Color::TRANSPARENT,
+                    border_color: focus_ring_color,
+                    corner_radius: node.style.corner_radius + 1.0,
+                    border_width: 2.0,
+                    clip_rect: clip,
+                },
+                effective_z,
+            );
+        }
+
         if inspector_enabled {
             out.wireframes.push(QuadCmd {
                 rect,
@@ -168,6 +242,8 @@ impl UiTree {
                 next_clip,
                 effective_z,
                 hovered_action,
+                focused_action,
+                focus_ring_color,
                 inspector_enabled,
                 out,
             );

@@ -69,6 +69,12 @@ pub enum Overflow {
     Hidden,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PositionMode {
+    Relative,
+    Absolute,
+}
+
 #[derive(Debug, Clone)]
 pub struct Style {
     pub direction: FlexDir,
@@ -86,6 +92,12 @@ pub struct Style {
     pub align_items: Align,
     pub justify_content: Justify,
     pub overflow: Overflow,
+    pub position: PositionMode,
+    pub inset_top: Option<f32>,
+    pub inset_right: Option<f32>,
+    pub inset_bottom: Option<f32>,
+    pub inset_left: Option<f32>,
+    pub contain_layout: bool,
     pub bg: Color,
     pub hover_bg: Option<Color>,
     pub border_width: f32,
@@ -97,6 +109,11 @@ pub struct Style {
     pub mono: bool,
     pub z_index: i16,
     pub scroll_y: f32,
+}
+
+#[inline]
+fn opt_f32_eq(a: Option<f32>, b: Option<f32>) -> bool {
+    a.map(f32::to_bits) == b.map(f32::to_bits)
 }
 
 impl Style {
@@ -118,6 +135,12 @@ impl Style {
             && self.align_items == other.align_items
             && self.justify_content == other.justify_content
             && self.overflow == other.overflow
+            && self.position == other.position
+            && opt_f32_eq(self.inset_top, other.inset_top)
+            && opt_f32_eq(self.inset_right, other.inset_right)
+            && opt_f32_eq(self.inset_bottom, other.inset_bottom)
+            && opt_f32_eq(self.inset_left, other.inset_left)
+            && self.contain_layout == other.contain_layout
             && self.font_size.to_bits() == other.font_size.to_bits()
             && self.bold == other.bold
             && self.mono == other.mono
@@ -143,6 +166,12 @@ impl Default for Style {
             align_items: Align::Stretch,
             justify_content: Justify::Start,
             overflow: Overflow::Visible,
+            position: PositionMode::Relative,
+            inset_top: None,
+            inset_right: None,
+            inset_bottom: None,
+            inset_left: None,
+            contain_layout: false,
             bg: Color::TRANSPARENT,
             hover_bg: None,
             border_width: 0.0,

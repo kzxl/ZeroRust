@@ -3,6 +3,7 @@ pub mod app;
 pub mod clipboard;
 pub mod widgets;
 
+pub use a11y::A11yDiffCache;
 pub use app::{
     run, run_headless_smoke_test, run_with_options, AppEvent, FrameProfile, KeyModifiers,
     RunOptions, StartupProfile, UiContext, ZApplication,
@@ -10,9 +11,9 @@ pub use app::{
 pub use widgets::{
     z_alert, z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary,
     z_button_secondary, z_card, z_checkbox, z_divider_h, z_divider_v, z_empty_state,
-    z_histogram_bars, z_icon_button, z_kpi_card, z_list_item, z_progress_bar, z_radio_group,
-    z_scroll_view, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider,
-    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
+    z_histogram_bars, z_icon_button, z_kpi_card, z_list_item, z_modal, z_progress_bar,
+    z_radio_group, z_scroll_view, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
+    z_slider, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
     z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState,
 };
 pub use winit::keyboard::KeyCode;
@@ -272,5 +273,49 @@ mod tests {
         assert_eq!(update.focus, *input_id);
         assert_eq!(input_node.value(), Some("EtherCAT"));
         assert!(input_node.supports_action(accesskit::Action::SetValue));
+    }
+
+    #[test]
+    fn a11y_diff_cache_emits_only_changed_nodes_and_skips_clean_frames() {
+        let theme = ZTheme::clean_light();
+        let make_tree = |count: usize, focus: Option<ActionId>| {
+            let root = col()
+                .w(400.0)
+                .h(200.0)
+                .p(8.0)
+                .gap(8.0)
+                .child(z_button_primary(&format!("Clicks {count}"), 10, &theme))
+                .child(z_button_secondary("Static", 11, &theme));
+            let mut tree = UiTree::new();
+            let mut measurer = SimpleTextMeasurer;
+            tree.build_and_layout(root, 400.0, 200.0, &mut measurer);
+            tree.build_a11y_snapshot_with_focus("Diff Proof", focus)
+        };
+
+        let mut cache = A11yDiffCache::default();
+        let mut action_map = std::collections::HashMap::new();
+
+        // First frame emits full initial tree (Window + 2 Buttons = 3 nodes, TreeInfo present).
+        let snap1 = make_tree(0, Some(10));
+        let u1 = cache
+            .diff_to_tree_update(&snap1, 1.0, &mut action_map)
+            .expect("initial update emitted");
+        assert!(u1.tree.is_some());
+        assert_eq!(u1.nodes.len(), 3);
+
+        // Identical second frame produces None (zero UIA traffic).
+        let snap2 = make_tree(0, Some(10));
+        assert!(cache
+            .diff_to_tree_update(&snap2, 1.0, &mut action_map)
+            .is_none());
+
+        // Mutating button #10 label emits ONLY button #10 (delta len == 1, tree == None).
+        let snap3 = make_tree(1, Some(10));
+        let u3 = cache
+            .diff_to_tree_update(&snap3, 1.0, &mut action_map)
+            .expect("delta update emitted");
+        assert!(u3.tree.is_none());
+        assert_eq!(u3.nodes.len(), 1);
+        assert_eq!(u3.nodes[0].1.label(), Some("Clicks 1"));
     }
 }

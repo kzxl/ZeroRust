@@ -1,4 +1,6 @@
-use zero_ui_core::{box_el, col, row, spacer, text, A11yRole, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{
+    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, Element, ZTheme,
+};
 
 pub use super::text_input::{z_text_input, z_text_input_state, TextInputState};
 
@@ -169,7 +171,7 @@ pub fn z_slider(
                         .items_center()
                         .justify_center()
                         .on_click(dec_action)
-                        .child(text("-").font_size(12.0).bold().mono().color(theme.text_primary)),
+                        .child(text_static("-").font_size(12.0).bold().mono().color(theme.text_primary)),
                 )
                 .child(
                     row()
@@ -193,7 +195,7 @@ pub fn z_slider(
                         .items_center()
                         .justify_center()
                         .on_click(inc_action)
-                        .child(text("+").font_size(12.0).bold().mono().color(theme.text_primary)),
+                        .child(text_static("+").font_size(12.0).bold().mono().color(theme.text_primary)),
                 ),
         )
 }
@@ -234,7 +236,7 @@ pub fn z_select(
             .on_click(toggle_action)
             .child(text(current).font_size(12.5).color(theme.text_primary))
             .child(
-                text(if expanded { "^" } else { "v" })
+                text_static(if expanded { "^" } else { "v" })
                     .font_size(11.0)
                     .mono()
                     .color(theme.text_muted),
@@ -242,13 +244,18 @@ pub fn z_select(
     );
 
     if expanded {
+        let popup_top = if label.is_empty() { 34.0 } else { 52.0 };
         let mut menu = col()
+            .absolute()
+            .top(popup_top)
+            .left(0.0)
+            .w_full()
             .p(4.0)
             .gap(2.0)
             .rounded(6.0)
             .bg(theme.bg_card)
             .border(1.0, theme.border_default)
-            .z_index(20);
+            .z_index(40);
 
         for (opt, action) in options {
             let selected = *opt == current;

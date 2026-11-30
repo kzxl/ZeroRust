@@ -1,5 +1,5 @@
 use super::{AppEvent, FrameProfile, KeyModifiers, RunOptions, UiContext, ZApplication};
-use crate::a11y::snapshot_to_tree_update;
+use crate::a11y::A11yDiffCache;
 use accesskit::{Action, ActionData, NodeId as A11yNodeId};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -39,6 +39,7 @@ struct RunnerState<A: ZApplication> {
     a11y_active: bool,
     a11y_dirty: bool,
     last_a11y_publish: Option<Instant>,
+    a11y_diff: A11yDiffCache,
     a11y_action_map: HashMap<A11yNodeId, ActionId>,
     tree: UiTree,
     draw_list: DrawList,
@@ -56,19 +57,49 @@ impl<A: ZApplication> RunnerState<A> {
         if !self.a11y_active {
             return;
         }
-        let Some(ref mut a11y) = self.accesskit else {
-            return;
-        };
         let scale = self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0);
-        let tree = &self.tree;
-        let title = &self.title;
-        let action_map = &mut self.a11y_action_map;
-        a11y.update_if_active(|| {
-            let snap = tree.build_a11y_snapshot(title);
-            snapshot_to_tree_update(&snap, scale, action_map)
-        });
+        let snap = self
+            .tree
+            .build_a11y_snapshot_with_focus(&self.title, self.ctx.focused_action);
+        let update = self
+            .a11y_diff
+            .diff_to_tree_update(&snap, scale, &mut self.a11y_action_map);
+        if let (Some(update), Some(ref mut a11y)) = (update, &mut self.accesskit) {
+            a11y.update_if_active(move || update);
+        }
         self.a11y_dirty = false;
         self.last_a11y_publish = Some(Instant::now());
+    }
+
+    fn cycle_focus(&mut self, backwards: bool) {
+        let focusables = self.tree.focusable_actions();
+        if focusables.is_empty() {
+            self.ctx.focused_action = None;
+            return;
+        }
+        let next = match self
+            .ctx
+            .focused_action
+            .and_then(|cur| focusables.iter().position(|&id| id == cur))
+        {
+            None => {
+                if backwards {
+                    focusables[focusables.len() - 1]
+                } else {
+                    focusables[0]
+                }
+            }
+            Some(pos) => {
+                let len = focusables.len();
+                let idx = if backwards {
+                    (pos + len - 1) % len
+                } else {
+                    (pos + 1) % len
+                };
+                focusables[idx]
+            }
+        };
+        self.ctx.focused_action = Some(next);
     }
 
     fn ensure_text_engine(&mut self) -> &mut TextEngine {
@@ -173,6 +204,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
                 self.a11y_active = true;
                 self.a11y_dirty = true;
+                self.a11y_diff.reset();
                 if self.tree.node_count() > 0 {
                     self.publish_a11y_tree();
                 } else {
@@ -181,6 +213,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
             }
             accesskit_winit::WindowEvent::ActionRequested(req) => {
                 if let Some(&action_id) = self.a11y_action_map.get(&req.target_node) {
+                    self.ctx.focused_action = Some(action_id);
                     match req.action {
                         Action::Click | Action::Focus => {
                             self.app.update(AppEvent::Click(action_id), &mut self.ctx);
@@ -205,6 +238,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
             accesskit_winit::WindowEvent::AccessibilityDeactivated => {
                 self.a11y_active = false;
                 self.a11y_dirty = false;
+                self.a11y_diff.reset();
                 self.a11y_action_map.clear();
             }
         }
@@ -263,12 +297,14 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                             if let Some(action) =
                                 self.tree.hit_test(self.cursor_pos.0, self.cursor_pos.1)
                             {
+                                self.ctx.focused_action = Some(action);
                                 self.app.update(AppEvent::Click(action), &mut self.ctx);
                                 self.flush_gpu_resources();
                                 self.layout_dirty = true;
                                 self.a11y_dirty = true;
                                 self.request_redraw();
                             } else {
+                                self.ctx.focused_action = None;
                                 self.dragging = true;
                                 self.last_drag_pos = self.cursor_pos;
                             }
@@ -334,6 +370,9 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         if code == KeyCode::F12 {
                             self.ctx.inspector_enabled = !self.ctx.inspector_enabled;
+                        } else if code == KeyCode::Tab {
+                            self.cycle_focus(self.ctx.modifiers.shift);
+                            self.a11y_dirty = true;
                         } else {
                             self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
                             if !self.ctx.modifiers.ctrl
@@ -395,9 +434,11 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 }
 
                 let t_collect = Instant::now();
-                self.tree.collect_draw_list(
+                self.tree.collect_draw_list_with_focus(
                     Rect::new(0.0, 0.0, lw, lh),
                     self.hovered_action,
+                    self.ctx.focused_action,
+                    self.ctx.theme.primary_accent,
                     self.ctx.inspector_enabled,
                     &mut self.draw_list,
                 );
@@ -483,6 +524,7 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         a11y_active: false,
         a11y_dirty: false,
         last_a11y_publish: None,
+        a11y_diff: A11yDiffCache::default(),
         a11y_action_map: HashMap::new(),
         tree: UiTree::new(),
         draw_list: DrawList::default(),

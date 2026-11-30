@@ -1,11 +1,19 @@
 use super::UiTree;
 use crate::a11y::{A11yRole, A11ySnapshot, A11ySnapshotNode};
 use crate::draw::Rect;
-use crate::element::ElementKind;
+use crate::element::{ActionId, ElementKind};
 
 impl UiTree {
     /// Builds a pruned semantic accessibility snapshot on demand (0.00 ms cost when inactive).
     pub fn build_a11y_snapshot(&self, window_title: &str) -> A11ySnapshot {
+        self.build_a11y_snapshot_with_focus(window_title, None)
+    }
+
+    pub fn build_a11y_snapshot_with_focus(
+        &self,
+        window_title: &str,
+        focused_action: Option<ActionId>,
+    ) -> A11ySnapshot {
         let mut nodes = Vec::new();
         nodes.push(A11ySnapshotNode {
             id: 0,
@@ -28,7 +36,7 @@ impl UiTree {
 
         let mut focus_id: Option<u64> = None;
         let root_children = if let Some(root_idx) = self.root_idx {
-            self.collect_a11y_node(root_idx, &mut nodes, &mut focus_id)
+            self.collect_a11y_node(root_idx, focused_action, &mut nodes, &mut focus_id)
         } else {
             Vec::new()
         };
@@ -44,6 +52,7 @@ impl UiTree {
     fn collect_a11y_node(
         &self,
         idx: usize,
+        focused_action: Option<ActionId>,
         out: &mut Vec<A11ySnapshotNode>,
         focus_id: &mut Option<u64>,
     ) -> Vec<u64> {
@@ -70,7 +79,7 @@ impl UiTree {
             // Prune pure layout wrapper containers and hoist their semantic children.
             let mut hoisted = Vec::new();
             for &c_idx in &node.children {
-                hoisted.extend(self.collect_a11y_node(c_idx, out, focus_id));
+                hoisted.extend(self.collect_a11y_node(c_idx, focused_action, out, focus_id));
             }
             return hoisted;
         };
@@ -100,6 +109,8 @@ impl UiTree {
             return Vec::new();
         }
 
+        let explicit_focused = a11y_ref.is_some_and(|a| a.focused);
+        let action_focused = matches!((node.on_click, focused_action), (Some(a), Some(b)) if a == b);
         let id = (idx as u64) + 1;
         let slot = out.len();
         out.push(A11ySnapshotNode {
@@ -109,21 +120,21 @@ impl UiTree {
             value: a11y_ref.and_then(|a| a.value.clone()),
             toggled: a11y_ref.and_then(|a| a.toggled),
             selected: a11y_ref.and_then(|a| a.selected),
-            focused: a11y_ref.is_some_and(|a| a.focused),
+            focused: explicit_focused || action_focused,
             numeric_value: a11y_ref.and_then(|a| a.numeric_value),
             bounds: self.rects[idx],
             action: node.on_click,
             children: Vec::new(),
         });
 
-        if a11y_ref.is_some_and(|a| a.focused) && focus_id.is_none() {
+        if explicit_focused || (action_focused && focus_id.is_none()) {
             *focus_id = Some(id);
         }
 
         if !role.is_atomic_interactive() {
             let mut children_ids = Vec::new();
             for &c_idx in &node.children {
-                children_ids.extend(self.collect_a11y_node(c_idx, out, focus_id));
+                children_ids.extend(self.collect_a11y_node(c_idx, focused_action, out, focus_id));
             }
             out[slot].children = children_ids;
         }
