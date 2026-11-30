@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -27,11 +27,24 @@ pub struct FrameProfile {
     pub render: RenderTimings,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+    pub super_key: bool,
+}
+
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Click(ActionId),
     KeyPress(KeyCode),
     TextInput(String),
+    ImePreedit {
+        text: String,
+        cursor: Option<(usize, usize)>,
+    },
+    ImeCommit(String),
     MouseWheel { delta_y: f32, x: f32, y: f32 },
     MouseDrag { dx: f32, dy: f32 },
     DroppedFile(PathBuf),
@@ -53,6 +66,7 @@ pub struct UiContext {
     pub inspector_enabled: bool,
     pub continuous_redraw: bool,
     pub present_mode: &'static str,
+    pub modifiers: KeyModifiers,
     pub startup_profile: StartupProfile,
     pub last_frame_profile: FrameProfile,
     should_exit: bool,
@@ -78,6 +92,7 @@ impl UiContext {
             inspector_enabled: false,
             continuous_redraw: false,
             present_mode: "None",
+            modifiers: KeyModifiers::default(),
             startup_profile: StartupProfile::default(),
             last_frame_profile: FrameProfile::default(),
             should_exit: false,
@@ -222,6 +237,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     Err(err) => eprintln!("[ZeroUI] GPU init failed: {err}"),
                 }
                 let _ = self.ensure_text_engine();
+                win.set_ime_allowed(true);
                 win.focus_window();
                 self.window = Some(win);
                 self.app.on_init(&mut self.ctx);
@@ -320,6 +336,29 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 self.layout_dirty = true;
                 self.request_redraw();
             }
+            WindowEvent::ModifiersChanged(mods) => {
+                let s = mods.state();
+                self.ctx.modifiers = KeyModifiers {
+                    ctrl: s.control_key(),
+                    shift: s.shift_key(),
+                    alt: s.alt_key(),
+                    super_key: s.super_key(),
+                };
+            }
+            WindowEvent::Ime(ime) => match ime {
+                Ime::Preedit(text, cursor) => {
+                    self.app
+                        .update(AppEvent::ImePreedit { text, cursor }, &mut self.ctx);
+                    self.layout_dirty = true;
+                    self.request_redraw();
+                }
+                Ime::Commit(text) => {
+                    self.app.update(AppEvent::ImeCommit(text), &mut self.ctx);
+                    self.layout_dirty = true;
+                    self.request_redraw();
+                }
+                Ime::Enabled | Ime::Disabled => {}
+            },
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
                     if let PhysicalKey::Code(code) = event.physical_key {
@@ -327,12 +366,17 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                             self.ctx.inspector_enabled = !self.ctx.inspector_enabled;
                         } else {
                             self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
-                            if let Some(txt) = &event.text {
-                                let printable: String =
-                                    txt.chars().filter(|c| !c.is_control()).collect();
-                                if !printable.is_empty() {
-                                    self.app
-                                        .update(AppEvent::TextInput(printable), &mut self.ctx);
+                            if !self.ctx.modifiers.ctrl
+                                && !self.ctx.modifiers.alt
+                                && !self.ctx.modifiers.super_key
+                            {
+                                if let Some(txt) = &event.text {
+                                    let printable: String =
+                                        txt.chars().filter(|c| !c.is_control()).collect();
+                                    if !printable.is_empty() {
+                                        self.app
+                                            .update(AppEvent::TextInput(printable), &mut self.ctx);
+                                    }
                                 }
                             }
                             self.flush_gpu_resources();

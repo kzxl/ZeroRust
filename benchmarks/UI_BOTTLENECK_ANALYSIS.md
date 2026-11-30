@@ -141,3 +141,20 @@ Implemented across:
 | **10k Virtual Grid (`--profile`)** | `5.955 ms` (`167.9 FPS`) | `3.077 ms` (`325.0 FPS`) | **`2.694 ms` (`371.2 FPS`)** | **`2.21x` faster (-54.8%) · `20.47x` vs WinForms** |
 | **10k Grid `layout_ms` (`--profile`)** | `4.4032 ms` | `1.2215 ms` | **`0.7400 ms`** | **`5.95x` faster (-83.2%)** |
 | **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `10/10` | **`14/14` passed** | Zero failures, zero warnings |
+
+---
+
+## 6. P2 Optimization & Desktop Parity Verification
+
+Implemented across:
+- [`crates/ui/zero-ui-core/src/element.rs`](../crates/ui/zero-ui-core/src/element.rs), [`tree.rs`](../crates/ui/zero-ui-core/src/tree.rs): O(1) keyed subtree memoization (`Element::memo(key)` + `reuse_memo(key)`), short-circuiting both `view()` construction and `reconcile_node` / `taffy` traversal on unchanged branches.
+- [`crates/ui/zero-ui-render/src/gpu.rs`](../crates/ui/zero-ui-render/src/gpu.rs): triple-buffered uncapped swapchain (`desired_maximum_frame_latency = 3` when `vsync == false`) reducing DX12 `acquire_ms` stalls.
+- [`crates/ui/zero-ui/src/clipboard.rs`](../crates/ui/zero-ui/src/clipboard.rs), [`app.rs`](../crates/ui/zero-ui/src/app.rs), [`widgets/inputs.rs`](../crates/ui/zero-ui/src/widgets/inputs.rs): zero-dependency Win32 Unicode clipboard (`CF_UNICODETEXT`), `KeyModifiers`, `WindowEvent::Ime` (`ImePreedit` / `ImeCommit` for Vietnamese input methods), and rich UTF-8 `TextInputState` (`z_text_input_state` with cursor, `Shift` selection, and `Ctrl+A/C/X/V`).
+
+| Scenario / Metric | Baseline | After P1 | After P2 | Gain vs Baseline |
+| --- | ---: | ---: | ---: | --- |
+| **10k Virtual Grid (`--profile`, 120f)** | `5.955 ms` (`167.9 FPS`) | `2.694 ms` (`371.2 FPS`) | **`2.232 ms` (`448.0 FPS`)** | **`2.67x` faster (-62.5%)** |
+| **10k Grid DX12 `acquire_ms`** | `0.015 ms` | `1.3447 ms` | **`0.8714 ms`** | **-35.2% vs P1** (`P95 = 2.439 ms`) |
+| **500 Controls Full-Mutate (`--profile`)** | `4.639 ms` (`215.5 FPS`) | `3.943 ms` (`253.6 FPS`) | **`3.678 ms` (`271.9 FPS`)** | **`1.26x` faster (`P95 = 4.153 ms`)** |
+| **500 Controls Memoized (`controls_memo`)** | — | — | **`2.262 ms` (`442.1 FPS`)** | **`layout_ms = 0.6718 ms` (-76.8% vs `controls`)** |
+| **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `14/14` | **`17/17` passed** | Zero failures, zero warnings |

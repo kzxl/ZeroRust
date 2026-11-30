@@ -21,6 +21,7 @@ pub enum ElementKind {
         pan: (f32, f32),
         img_size: (u32, u32),
     },
+    MemoReuse(u64),
 }
 
 /// Declarative Flutter-style Parent–Child node with flat style chaining (GPUI/Tailwind style).
@@ -32,6 +33,7 @@ pub struct Element {
     pub children: Vec<Element>,
     pub on_click: Option<ActionId>,
     pub tag: Option<&'static str>,
+    pub memo_key: Option<u64>,
 }
 
 impl Element {
@@ -43,6 +45,7 @@ impl Element {
             children: Vec::new(),
             on_click: None,
             tag: None,
+            memo_key: None,
         }
     }
 
@@ -253,6 +256,16 @@ impl Element {
             self
         }
     }
+
+    pub fn memo(mut self, key: u64) -> Self {
+        self.memo_key = Some(key);
+        self
+    }
+}
+
+#[inline]
+pub fn reuse_memo(key: u64) -> Element {
+    Element::new(ElementKind::MemoReuse(key)).memo(key)
 }
 
 #[inline]

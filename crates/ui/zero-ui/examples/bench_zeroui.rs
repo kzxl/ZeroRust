@@ -2,8 +2,8 @@ use std::mem::size_of;
 use std::path::PathBuf;
 use std::time::Instant;
 use zero_ui::{
-    box_el, col, row, run_with_options, text, z_badge, z_checkbox, z_progress_bar, z_table_row,
-    z_virtual_table, AppEvent, Element, RunOptions, StatusTone, TableColumn, UiContext,
+    box_el, col, reuse_memo, row, run_with_options, text, z_badge, z_checkbox, z_progress_bar,
+    z_table_row, z_virtual_table, AppEvent, Element, RunOptions, StatusTone, TableColumn, UiContext,
     ZApplication,
 };
 
@@ -55,6 +55,7 @@ fn sample_memory_mb() -> (f64, f64) {
 enum BenchMode {
     Startup,
     Controls,
+    ControlsMemo,
     Grid10k,
 }
 
@@ -63,6 +64,7 @@ impl BenchMode {
         match self {
             Self::Startup => "startup",
             Self::Controls => "controls",
+            Self::ControlsMemo => "controls_memo",
             Self::Grid10k => "grid10k",
         }
     }
@@ -339,8 +341,13 @@ impl ZApplication for BenchApp {
             }
 
             match self.mode {
-                BenchMode::Controls => {
-                    for (idx, item) in self.control_values.iter_mut().enumerate() {
+                BenchMode::Controls | BenchMode::ControlsMemo => {
+                    let limit = if self.mode == BenchMode::ControlsMemo {
+                        10
+                    } else {
+                        self.control_values.len()
+                    };
+                    for (idx, item) in self.control_values.iter_mut().take(limit).enumerate() {
                         let pct = ((idx * 7 + frame_index as usize * 3) % 100) as f32;
                         item.1 = format!("{pct:.0}%");
                         item.2 = pct / 100.0;
@@ -389,15 +396,19 @@ impl ZApplication for BenchApp {
                 )
                 .child(z_progress_bar("Engine Initialization", 1.0, StatusTone::Success, t)),
 
-            BenchMode::Controls => {
+            BenchMode::Controls | BenchMode::ControlsMemo => {
                 // 125 compact cards x 4 controls (card + label + badge + progress/checkbox) = 500 live controls
+                let is_memo_mode = self.mode == BenchMode::ControlsMemo;
                 let mut root = col().fill().p(6.0).gap(4.0).bg(t.bg_primary);
                 for r in 0..25 {
                     let mut line = row().w_full().flex_1().gap(4.0);
                     for c in 0..5 {
                         let idx = r * 5 + c;
-                        let (ref title, ref pct_str, ratio, checked) = self.control_values[idx];
-                        line = line.child(
+                        let memo_key = 0xC000 + idx as u64;
+                        let card = if is_memo_mode && idx >= 10 && self.tick > 0 {
+                            reuse_memo(memo_key)
+                        } else {
+                            let (ref title, ref pct_str, ratio, checked) = self.control_values[idx];
                             row()
                                 .flex_1()
                                 .h(26.0)
@@ -407,11 +418,13 @@ impl ZApplication for BenchApp {
                                 .bg(t.bg_card)
                                 .border(1.0, t.border_subtle)
                                 .items_center()
+                                .when(is_memo_mode && idx >= 10, |el| el.memo(memo_key))
                                 .child(text(title.as_str()).font_size(10.5).mono().color(t.text_primary))
                                 .child(box_el().flex_1().child(z_progress_bar("", ratio, StatusTone::Info, t)))
                                 .child(z_badge(pct_str.as_str(), t.selection_bg, t.primary_accent))
-                                .child(z_checkbox("", checked, (idx + 1) as u64, t)),
-                        );
+                                .child(z_checkbox("", checked, (idx + 1) as u64, t))
+                        };
+                        line = line.child(card);
                     }
                     root = root.child(line);
                 }
@@ -472,6 +485,7 @@ fn main() {
             "--mode" if i + 1 < args.len() => {
                 mode = match args[i + 1].as_str() {
                     "controls" => BenchMode::Controls,
+                    "controls_memo" => BenchMode::ControlsMemo,
                     "grid10k" => BenchMode::Grid10k,
                     _ => BenchMode::Startup,
                 };

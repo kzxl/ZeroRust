@@ -350,7 +350,7 @@ impl GpuRenderer {
             present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: if vsync { 2 } else { 3 },
         };
         surface.configure(&device, &config);
 

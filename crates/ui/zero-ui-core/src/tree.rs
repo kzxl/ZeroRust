@@ -40,6 +40,7 @@ pub struct ReconcileStats {
     pub created_nodes: usize,
     pub removed_nodes: usize,
     pub layout_dirty_nodes: usize,
+    pub memo_skipped_subtrees: usize,
     pub layout_skipped: bool,
 }
 
@@ -50,6 +51,7 @@ struct ArenaNode {
     children: Vec<usize>,
     taffy_id: NodeId,
     last_measured: Option<(f32, f32)>,
+    memo_key: Option<u64>,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
@@ -204,6 +206,7 @@ impl UiTree {
         };
 
         let has_children = !el.children.is_empty();
+        let memo_key = el.memo_key;
         self.nodes[idx] = Some(ArenaNode {
             style: el.style,
             kind: el.kind,
@@ -211,6 +214,7 @@ impl UiTree {
             children: Vec::with_capacity(el.children.len()),
             taffy_id,
             last_measured: measured,
+            memo_key,
         });
         self.live_count += 1;
         stats.created_nodes += 1;
@@ -252,6 +256,13 @@ impl UiTree {
         measurer: &mut dyn TextMeasurer,
         stats: &mut ReconcileStats,
     ) -> bool {
+        if let Some(new_key) = el.memo_key {
+            if self.nodes[idx].as_ref().and_then(|n| n.memo_key) == Some(new_key) {
+                stats.reused_nodes += 1;
+                stats.memo_skipped_subtrees += 1;
+                return false;
+            }
+        }
         stats.reused_nodes += 1;
         let new_children = std::mem::take(&mut el.children);
 
@@ -272,6 +283,7 @@ impl UiTree {
             }
             node.style = el.style;
             node.on_click = el.on_click;
+            node.memo_key = el.memo_key;
 
             match (&mut node.kind, el.kind) {
                 (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {
@@ -521,7 +533,7 @@ impl UiTree {
         }
 
         match &node.kind {
-            ElementKind::Container => {}
+            ElementKind::Container | ElementKind::MemoReuse(_) => {}
             ElementKind::Text(s) => {
                 if !s.is_empty() {
                     out.push_text(

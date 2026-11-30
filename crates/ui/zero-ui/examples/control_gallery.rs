@@ -3,8 +3,9 @@ use zero_ui::{
     z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_card, z_checkbox,
     z_divider_h, z_empty_state, z_icon_button, z_kpi_card, z_list_item, z_progress_bar,
     z_radio_group, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider,
-    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, ActionId, AppEvent, Element,
-    KeyCode, StatusTone, TableColumn, UiContext, ZApplication, ZTheme, z_virtual_table,
+    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input_state, z_virtual_table, ActionId,
+    AppEvent, Element, KeyCode, StatusTone, TableColumn, TextInputState, UiContext, ZApplication,
+    ZTheme,
 };
 
 const ACT_NAV_CONTROLS: ActionId = 1;
@@ -42,8 +43,7 @@ struct InventoryItem {
 
 struct ControlGalleryApp {
     active_page: usize,
-    search_query: String,
-    search_focused: bool,
+    search_input: TextInputState,
     auto_cache: bool,
     telemetry_enabled: bool,
     radio_idx: usize,
@@ -79,8 +79,7 @@ impl ControlGalleryApp {
         let filtered_indices = (0..rows.len()).collect();
         Self {
             active_page: 0,
-            search_query: String::new(),
-            search_focused: false,
+            search_input: TextInputState::default(),
             auto_cache: true,
             telemetry_enabled: true,
             radio_idx: 0,
@@ -98,7 +97,7 @@ impl ControlGalleryApp {
     }
 
     fn rebuild_filter(&mut self) {
-        let q = self.search_query.trim().to_ascii_lowercase();
+        let q = self.search_input.value.trim().to_ascii_lowercase();
         self.filtered_indices.clear();
         if q.is_empty() {
             self.filtered_indices.extend(0..self.rows.len());
@@ -138,7 +137,10 @@ impl ZApplication for ControlGalleryApp {
                         ZTheme::obsidian_dark()
                     };
                 }
-                ACT_SEARCH_FOCUS => self.search_focused = !self.search_focused,
+                ACT_SEARCH_FOCUS => {
+                    let next = !self.search_input.focused;
+                    self.search_input.set_focused(next);
+                }
                 ACT_TOGGLE_CHECK => {
                     self.auto_cache = !self.auto_cache;
                     self.last_action_msg = format!("Glyph cache toggled: {}", self.auto_cache);
@@ -157,7 +159,7 @@ impl ZApplication for ControlGalleryApp {
                 }
                 ACT_SEG_0..=ACT_SEG_2 => self.segment_idx = (id - ACT_SEG_0) as usize,
                 ACT_CLEAR_FILTER => {
-                    self.search_query.clear();
+                    self.search_input.clear();
                     self.rebuild_filter();
                 }
                 ACT_GRID_SCROLL_UP => self.scroll_row = self.scroll_row.saturating_sub(15),
@@ -174,31 +176,24 @@ impl ZApplication for ControlGalleryApp {
                 }
                 _ => self.last_action_msg = format!("Triggered action #{id}"),
             },
-            AppEvent::KeyPress(code) => {
-                if self.search_focused {
-                    if code == KeyCode::Backspace {
-                        self.search_query.pop();
+            AppEvent::KeyPress(_) | AppEvent::TextInput(_) | AppEvent::ImePreedit { .. } | AppEvent::ImeCommit(_) => {
+                if self.search_input.focused {
+                    if self.search_input.handle_event(&event, ctx.modifiers) {
                         self.rebuild_filter();
-                    } else if code == KeyCode::Escape {
-                        self.search_focused = false;
                     }
-                } else if self.active_page == 1 {
-                    match code {
-                        KeyCode::ArrowDown | KeyCode::PageDown => {
-                            let max_s = self.filtered_indices.len().saturating_sub(18);
-                            self.scroll_row = (self.scroll_row + 10).min(max_s);
+                } else if let AppEvent::KeyPress(code) = event {
+                    if self.active_page == 1 {
+                        match code {
+                            KeyCode::ArrowDown | KeyCode::PageDown => {
+                                let max_s = self.filtered_indices.len().saturating_sub(18);
+                                self.scroll_row = (self.scroll_row + 10).min(max_s);
+                            }
+                            KeyCode::ArrowUp | KeyCode::PageUp => {
+                                self.scroll_row = self.scroll_row.saturating_sub(10);
+                            }
+                            _ => {}
                         }
-                        KeyCode::ArrowUp | KeyCode::PageUp => {
-                            self.scroll_row = self.scroll_row.saturating_sub(10);
-                        }
-                        _ => {}
                     }
-                }
-            }
-            AppEvent::TextInput(s) => {
-                if self.search_focused {
-                    self.search_query.push_str(&s);
-                    self.rebuild_filter();
                 }
             }
             AppEvent::MouseWheel { delta_y, .. } => {
@@ -289,10 +284,9 @@ impl ZApplication for ControlGalleryApp {
                     .mono()
                     .color(t.text_muted),
             )
-            .child(z_text_input(
-                &self.search_query,
-                "Search SKU or name...",
-                self.search_focused,
+            .child(z_text_input_state(
+                &self.search_input,
+                "Search SKU (IME/Ctrl+V)...",
                 ACT_SEARCH_FOCUS,
                 t,
             ))
@@ -368,7 +362,8 @@ impl ControlGalleryApp {
                 row()
                     .w_full()
                     .gap(10.0)
-                    .child(z_kpi_card("Widgets Active", "25+", "Native", StatusTone::Info, t))
+                    .memo(0x4B50_4900 + u64::from(t.is_dark))
+                    .child(z_kpi_card("Widgets Active", "26+", "Native", StatusTone::Info, t))
                     .child(z_kpi_card("Render Pass", "2 Calls", "SDF+Tex", StatusTone::Success, t))
                     .child(z_kpi_card("Data Rows", "10,000", "O(1) DOM", StatusTone::Warning, t))
                     .child(z_kpi_card("Shaping Cache", "Hit >99%", "Atlas", StatusTone::Success, t)),

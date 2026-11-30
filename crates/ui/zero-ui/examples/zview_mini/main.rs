@@ -101,7 +101,10 @@ impl ZApplication for ZViewMiniApp {
                 KeyCode::Minus => self.handle_action(ACT_ZOOM_OUT, ctx),
                 _ => {}
             },
-            AppEvent::TextInput(_) | AppEvent::FrameRendered { .. } => {}
+            AppEvent::TextInput(_)
+            | AppEvent::ImePreedit { .. }
+            | AppEvent::ImeCommit(_)
+            | AppEvent::FrameRendered { .. } => {}
         }
     }
 

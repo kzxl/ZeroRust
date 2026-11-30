@@ -1,17 +1,18 @@
 pub mod app;
+pub mod clipboard;
 pub mod widgets;
 
 pub use app::{
-    run, run_headless_smoke_test, run_with_options, AppEvent, FrameProfile, RunOptions,
-    StartupProfile, UiContext, ZApplication,
+    run, run_headless_smoke_test, run_with_options, AppEvent, FrameProfile, KeyModifiers,
+    RunOptions, StartupProfile, UiContext, ZApplication,
 };
 pub use widgets::{
     z_alert, z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary,
     z_button_secondary, z_card, z_checkbox, z_divider_h, z_divider_v, z_empty_state,
     z_histogram_bars, z_icon_button, z_kpi_card, z_list_item, z_progress_bar, z_radio_group,
-    z_segmented_control, z_select, z_scroll_view, z_sidebar_item, z_skeleton_rows, z_slider,
-    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_toggle_button, z_virtual_table,
-    StatusTone, TableColumn,
+    z_scroll_view, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider,
+    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
+    z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -167,5 +168,53 @@ mod tests {
             "Virtual table should only materialize visible rows, got {} nodes",
             tree.node_count()
         );
+    }
+
+    #[test]
+    fn text_input_state_handles_vietnamese_utf8_cursor_selection_and_ime() {
+        let mut input = TextInputState::default();
+        input.set_focused(true);
+
+        let none = KeyModifiers::default();
+        assert!(input.handle_event(&AppEvent::TextInput("Tiếng Việt".to_string()), none));
+        assert_eq!(input.value, "Tiếng Việt");
+
+        let shift = KeyModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            assert!(!input.handle_event(&AppEvent::KeyPress(KeyCode::ArrowLeft), shift));
+        }
+        assert_eq!(input.selected_text(), Some("Việt"));
+
+        assert!(!input.handle_event(
+            &AppEvent::ImePreedit {
+                text: "Ru".to_string(),
+                cursor: Some((2, 2)),
+            },
+            none
+        ));
+        assert_eq!(input.preedit, "Ru");
+
+        assert!(input.handle_event(&AppEvent::ImeCommit("Rust".to_string()), none));
+        assert_eq!(input.value, "Tiếng Rust");
+        assert!(input.preedit.is_empty());
+    }
+
+    #[test]
+    fn text_input_state_ctrl_a_and_backspace_clears_safely() {
+        let mut input = TextInputState::default();
+        input.set_focused(true);
+        input.insert_str("Bộ lọc ảnh");
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        assert!(!input.handle_event(&AppEvent::KeyPress(KeyCode::KeyA), ctrl));
+        assert_eq!(input.selected_text(), Some("Bộ lọc ảnh"));
+        assert!(input.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), KeyModifiers::default()));
+        assert_eq!(input.value, "");
+        assert_eq!(input.cursor, 0);
     }
 }

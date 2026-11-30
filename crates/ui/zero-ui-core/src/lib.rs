@@ -5,7 +5,9 @@ pub mod theme;
 pub mod tree;
 
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
-pub use element::{box_el, col, image_el, row, spacer, text, ActionId, Element, ElementKind, ImageFit};
+pub use element::{
+    box_el, col, image_el, reuse_memo, row, spacer, text, ActionId, Element, ElementKind, ImageFit,
+};
 pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
 pub use theme::{Color, ZTheme};
 pub use tree::{compute_image_rect, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree};
@@ -158,5 +160,50 @@ mod tests {
         assert!(dl.has_layers);
         assert_eq!(dl.quad_layers[0], 10);
         assert_eq!(dl.quad_layers[1], 0);
+    }
+
+    #[test]
+    fn memo_key_skips_entire_subtree_reconcile_and_updates_on_key_change() {
+        let make_tree = |memo_ver: u64, branch_b: &str, reuse: bool| {
+            let branch_a = if reuse {
+                reuse_memo(memo_ver)
+            } else {
+                col()
+                    .memo(memo_ver)
+                    .child(text(format!("Static v{memo_ver}")).mono())
+                    .child(box_el().w(40.0).h(12.0))
+            };
+            row()
+                .w(400.0)
+                .h(60.0)
+                .child(branch_a)
+                .child(text(branch_b).mono())
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+
+        // Frame 1: builds branch A (3 nodes) + branch B (1 node) + root (1) = 5 nodes.
+        tree.build_and_layout(make_tree(100, "Row-1", false), 400.0, 60.0, &mut measurer);
+        assert_eq!(tree.node_count(), 5);
+
+        // Frame 2: branch A passes reuse_memo(100) — must skip traversing its 2 children!
+        tree.build_and_layout(make_tree(100, "Row-2", true), 400.0, 60.0, &mut measurer);
+        let st2 = tree.last_reconcile_stats();
+        assert_eq!(st2.memo_skipped_subtrees, 1);
+        assert_eq!(st2.reused_nodes, 3); // root + memo branch A (short-circuited) + branch B
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 60.0), None, false, &mut dl);
+        assert_eq!(dl.texts[0].text, "Static v100");
+        assert_eq!(dl.texts[1].text, "Row-2");
+
+        // Frame 3: bump memo key 100 -> 101 triggers full subtree update.
+        tree.build_and_layout(make_tree(101, "Row-2", false), 400.0, 60.0, &mut measurer);
+        let st3 = tree.last_reconcile_stats();
+        assert_eq!(st3.memo_skipped_subtrees, 0);
+        assert_eq!(st3.reused_nodes, 5);
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 60.0), None, false, &mut dl);
+        assert_eq!(dl.texts[0].text, "Static v101");
     }
 }

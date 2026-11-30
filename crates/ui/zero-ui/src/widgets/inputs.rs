@@ -1,4 +1,249 @@
+use crate::app::{AppEvent, KeyModifiers};
+use crate::clipboard;
+use winit::keyboard::KeyCode;
 use zero_ui_core::{box_el, col, row, spacer, text, ActionId, Color, Element, ZTheme};
+
+/// Stateful UTF-8 single-line text input with caret navigation, Shift selection, Ctrl+A/C/X/V, and IME preedit.
+#[derive(Debug, Clone, Default)]
+pub struct TextInputState {
+    pub value: String,
+    pub cursor: usize,
+    pub anchor: Option<usize>,
+    pub focused: bool,
+    pub preedit: String,
+}
+
+impl TextInputState {
+    pub fn set_focused(&mut self, focused: bool) {
+        self.focused = focused;
+        if !focused {
+            self.preedit.clear();
+            self.anchor = None;
+        } else {
+            self.cursor = self.clamp_boundary(self.cursor);
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.value.clear();
+        self.cursor = 0;
+        self.anchor = None;
+        self.preedit.clear();
+    }
+
+    #[inline]
+    pub fn selected_range(&self) -> Option<(usize, usize)> {
+        let a = self.anchor?;
+        let c = self.clamp_boundary(self.cursor);
+        let a = self.clamp_boundary(a);
+        if a == c {
+            None
+        } else {
+            Some((a.min(c), a.max(c)))
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        let (s, e) = self.selected_range()?;
+        Some(&self.value[s..e])
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        self.delete_selection();
+        let pos = self.clamp_boundary(self.cursor);
+        self.value.insert_str(pos, s);
+        self.cursor = pos + s.len();
+        self.anchor = None;
+    }
+
+    pub fn handle_event(&mut self, event: &AppEvent, modifiers: KeyModifiers) -> bool {
+        if !self.focused {
+            return false;
+        }
+        let mut changed = false;
+        match event {
+            AppEvent::KeyPress(code) => match code {
+                KeyCode::Escape => self.set_focused(false),
+                KeyCode::ArrowLeft => {
+                    let prev = prev_char_boundary(&self.value, self.cursor);
+                    self.move_cursor(prev, modifiers.shift);
+                }
+                KeyCode::ArrowRight => {
+                    let next = next_char_boundary(&self.value, self.cursor);
+                    self.move_cursor(next, modifiers.shift);
+                }
+                KeyCode::Home => self.move_cursor(0, modifiers.shift),
+                KeyCode::End => self.move_cursor(self.value.len(), modifiers.shift),
+                KeyCode::Backspace => {
+                    if self.delete_selection() {
+                        changed = true;
+                    } else if self.cursor > 0 {
+                        let prev = prev_char_boundary(&self.value, self.cursor);
+                        self.value.replace_range(prev..self.cursor, "");
+                        self.cursor = prev;
+                        changed = true;
+                    }
+                }
+                KeyCode::Delete => {
+                    if self.delete_selection() {
+                        changed = true;
+                    } else if self.cursor < self.value.len() {
+                        let next = next_char_boundary(&self.value, self.cursor);
+                        self.value.replace_range(self.cursor..next, "");
+                        changed = true;
+                    }
+                }
+                KeyCode::KeyA if modifiers.ctrl => {
+                    self.anchor = Some(0);
+                    self.cursor = self.value.len();
+                }
+                KeyCode::KeyC if modifiers.ctrl => {
+                    if let Some(sel) = self.selected_text() {
+                        let _ = clipboard::set_text(sel);
+                    }
+                }
+                KeyCode::KeyX if modifiers.ctrl => {
+                    if let Some(sel) = self.selected_text() {
+                        let _ = clipboard::set_text(sel);
+                        if self.delete_selection() {
+                            changed = true;
+                        }
+                    }
+                }
+                KeyCode::KeyV if modifiers.ctrl => {
+                    if let Some(clip) = clipboard::get_text() {
+                        let sanitized: String =
+                            clip.chars().filter(|c| *c != '\r' && *c != '\n').collect();
+                        if !sanitized.is_empty() {
+                            self.insert_str(&sanitized);
+                            changed = true;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            AppEvent::TextInput(s) => {
+                self.preedit.clear();
+                self.insert_str(s);
+                changed = true;
+            }
+            AppEvent::ImePreedit { text, .. } => {
+                self.preedit = text.clone();
+            }
+            AppEvent::ImeCommit(text) => {
+                self.preedit.clear();
+                if !text.is_empty() {
+                    self.insert_str(text);
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        changed
+    }
+
+    fn move_cursor(&mut self, next_pos: usize, extend_selection: bool) {
+        let cur = self.clamp_boundary(self.cursor);
+        if extend_selection {
+            if self.anchor.is_none() {
+                self.anchor = Some(cur);
+            }
+        } else {
+            self.anchor = None;
+        }
+        self.cursor = self.clamp_boundary(next_pos);
+    }
+
+    fn delete_selection(&mut self) -> bool {
+        let Some((start, end)) = self.selected_range() else {
+            return false;
+        };
+        self.value.replace_range(start..end, "");
+        self.cursor = start;
+        self.anchor = None;
+        true
+    }
+
+    fn clamp_boundary(&self, idx: usize) -> usize {
+        let mut p = idx.min(self.value.len());
+        while p > 0 && !self.value.is_char_boundary(p) {
+            p -= 1;
+        }
+        p
+    }
+}
+
+fn prev_char_boundary(s: &str, idx: usize) -> usize {
+    let mut p = idx.min(s.len());
+    while p > 0 && !s.is_char_boundary(p) {
+        p -= 1;
+    }
+    s[..p].char_indices().next_back().map(|(i, _)| i).unwrap_or(0)
+}
+
+fn next_char_boundary(s: &str, idx: usize) -> usize {
+    let mut p = idx.min(s.len());
+    while p < s.len() && !s.is_char_boundary(p) {
+        p += 1;
+    }
+    s[p..].chars().next().map(|c| p + c.len_utf8()).unwrap_or(p)
+}
+
+pub fn z_text_input_state(
+    state: &TextInputState,
+    placeholder: &str,
+    action: ActionId,
+    theme: &ZTheme,
+) -> Element {
+    let border = if state.focused {
+        theme.primary_accent
+    } else {
+        theme.border_default
+    };
+
+    let (display, fg) = if state.value.is_empty() && state.preedit.is_empty() && !state.focused {
+        (placeholder.to_string(), theme.text_muted)
+    } else if state.focused {
+        let cur = state.clamp_boundary(state.cursor);
+        let (left, right) = state.value.split_at(cur);
+        let rendered = if state.preedit.is_empty() {
+            format!("{left}|{right}")
+        } else {
+            format!("{left}[{}]|{right}", state.preedit)
+        };
+        (rendered, theme.text_primary)
+    } else {
+        (state.value.clone(), theme.text_primary)
+    };
+
+    let mut box_node = row()
+        .h(30.0)
+        .px(10.0)
+        .rounded(6.0)
+        .bg(if state.selected_range().is_some() && state.focused {
+            theme.selection_bg
+        } else {
+            theme.bg_input
+        })
+        .hover_bg(theme.bg_hover)
+        .border(1.0, border)
+        .items_center()
+        .on_click(action)
+        .clip()
+        .child(text(display).font_size(12.5).color(fg));
+
+    if let Some((a, b)) = state.selected_range() {
+        if state.focused && b > a {
+            box_node = box_node.child(spacer()).child(
+                text(format!("{}sel", state.value[a..b].chars().count()))
+                    .font_size(10.5)
+                    .mono()
+                    .color(theme.primary_accent),
+            );
+        }
+    }
+    box_node
+}
 
 pub fn z_text_input(
     value: &str,
