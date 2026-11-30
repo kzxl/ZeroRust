@@ -26,6 +26,19 @@ struct GpuImage {
     bind_group: wgpu::BindGroup,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RenderTimings {
+    pub acquire_ms: f64,
+    pub quad_prep_ms: f64,
+    pub text_layout_ms: f64,
+    pub atlas_upload_ms: f64,
+    pub gpu_submit_ms: f64,
+    pub present_ms: f64,
+    pub quad_count: usize,
+    pub text_instance_count: usize,
+    pub atlas_uploaded: bool,
+}
+
 pub struct PipelineBundle {
     pub globals_bgl: wgpu::BindGroupLayout,
     pub tex_bind_group_layout: wgpu::BindGroupLayout,
@@ -502,18 +515,33 @@ impl GpuRenderer {
         clear_color: Color,
         scale_factor: f32,
     ) -> Result<(), String> {
+        self.render_profiled(draw_list, text_engine, clear_color, scale_factor)
+            .map(|_| ())
+    }
+
+    pub fn render_profiled(
+        &mut self,
+        draw_list: &DrawList,
+        text_engine: &mut TextEngine,
+        clear_color: Color,
+        scale_factor: f32,
+    ) -> Result<RenderTimings, String> {
+        let mut timings = RenderTimings::default();
+        let t_acquire = std::time::Instant::now();
         let frame = match self.surface.get_current_texture() {
             Ok(f) => f,
             Err(wgpu::SurfaceError::Lost | wgpu::SurfaceError::Outdated) => {
                 self.surface.configure(&self.device, &self.config);
-                return Ok(());
+                return Ok(timings);
             }
             Err(e) => return Err(format!("Surface error: {e}")),
         };
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        timings.acquire_ms = t_acquire.elapsed().as_secs_f64() * 1000.0;
 
+        let t_quad = std::time::Instant::now();
         let scale = scale_factor.max(0.5);
         self.queue.write_buffer(
             &self.globals_buffer,
@@ -557,13 +585,20 @@ impl GpuRenderer {
                 params: [0.0, 1.0, 0.0, 0.0],
             })
             .collect();
+        timings.quad_count = quad_instances.len();
+        timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;
 
+        let t_text = std::time::Instant::now();
         let mut text_instances = Vec::with_capacity(draw_list.texts.len() * 12);
         for t in &draw_list.texts {
             text_engine.layout_text_instances(t, scale, &mut text_instances);
         }
+        timings.text_instance_count = text_instances.len();
+        timings.text_layout_ms = t_text.elapsed().as_secs_f64() * 1000.0;
 
+        let t_atlas = std::time::Instant::now();
         if let Some(atlas_bytes) = text_engine.take_dirty_atlas() {
+            timings.atlas_uploaded = true;
             self.queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &self.atlas_texture,
@@ -584,7 +619,9 @@ impl GpuRenderer {
                 },
             );
         }
+        timings.atlas_upload_ms = t_atlas.elapsed().as_secs_f64() * 1000.0;
 
+        let t_submit = std::time::Instant::now();
         let has_quads = upload_instances(
             &self.device,
             &self.queue,
@@ -717,7 +754,11 @@ impl GpuRenderer {
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
+        timings.gpu_submit_ms = t_submit.elapsed().as_secs_f64() * 1000.0;
+
+        let t_present = std::time::Instant::now();
         frame.present();
-        Ok(())
+        timings.present_ms = t_present.elapsed().as_secs_f64() * 1000.0;
+        Ok(timings)
     }
 }

@@ -1,0 +1,102 @@
+# ZeroUI Render Pipeline Bottleneck Analysis (Release Profile)
+
+- **Environment**: Windows (`win-x64`), `rustc 1.99.0`, `wgpu 24.0.5` (`Immediate` present mode), `taffy 0.7.7`, `cosmic-text 0.13.2`
+- **Harness**: `cargo run --release -p zero-ui --example bench_zeroui -- --mode <startup|controls|grid10k> --frames 120 --profile`
+- **Source Files Profiled**:
+  - [`crates/ui/zero-ui-core/src/tree.rs`](../crates/ui/zero-ui-core/src/tree.rs)
+  - [`crates/ui/zero-ui-render/src/text.rs`](../crates/ui/zero-ui-render/src/text.rs)
+  - [`crates/ui/zero-ui-render/src/gpu.rs`](../crates/ui/zero-ui-render/src/gpu.rs)
+  - [`crates/ui/zero-ui/src/app.rs`](../crates/ui/zero-ui/src/app.rs)
+
+---
+
+## 1. Empirical Measurements
+
+### A. Cold Startup Breakdown (`--mode startup`, first frame)
+
+| Stage | Time (ms) | Share of Startup (373.47 ms) | Code Location |
+| --- | ---: | ---: | --- |
+| **GPU Adapter + Device + WGSL Pipeline Init** | **180.225** | **48.3%** | `GpuRenderer::new_with_vsync` (`gpu.rs`) |
+| Win32 Window Creation (`winit`) | 78.544 | 21.0% | `RunnerState::resumed` (`app.rs`) |
+| System Font DB Scan (`FontSystem::new`) | 52.412 | 14.0% | `TextEngine::new` (`text.rs`) |
+| First Layout (`taffy`, 11 nodes) | 4.799 | 1.3% | `UiTree::build_and_layout` (`tree.rs`) |
+| First Text Shaping & Rasterization | 1.342 | 0.4% | `TextEngine::layout_text_instances` (`text.rs`) |
+| First GPU Submit + Atlas 4MB Upload | 1.643 | 0.4% | `GpuRenderer::render_profiled` (`gpu.rs`) |
+| Process Launch / Misc Overhead | ~54.509 | 14.6% | OS loader + event loop startup |
+| **Total Wall Startup** | **373.474** | **100%** | Working Set: **240.16 MB** |
+
+> **Key finding**: Contrary to the earlier assumption that font loading dominates startup, **`wgpu` device/DX12/pipeline initialization (`180.23 ms`) is 3.4x slower than `FontSystem::new()` (`52.41 ms`)**.
+
+---
+
+### B. Steady-State Dashboard (`--mode controls`: 500 live controls, `1,647` nodes, `624` quads, `1,424` glyphs, 120 measured frames)
+
+Wall frame time: **4.639 ms avg** (`P50: 4.505 ms`, `P95: 5.423 ms`, **215.5 FPS**). CPU+GPU pipeline sum: **4.3063 ms**.
+
+| Stage | Avg Time (ms) | Share (%) | Status |
+| --- | ---: | ---: | --- |
+| **`layout_ms` (`UiTree::build_and_layout`)** | **3.6849** | **85.6%** | **Primary Bottleneck** |
+| `text_layout_ms` (`TextEngine` cached emit) | 0.2158 | 5.0% | Fast (shape cache hit) |
+| `view_ms` (`BenchApp::view`) | 0.1718 | 4.0% | Moderate (`Element` allocs) |
+| `gpu_submit_ms` (VB write + 2 draw calls) | 0.1252 | 2.9% | Very Fast |
+| `collect_ms` (`UiTree::collect_draw_list`) | 0.0506 | 1.2% | Very Fast |
+| `quad_prep_ms` (Quad instance packing) | 0.0296 | 0.7% | Negligible |
+| `acquire_ms` + `present_ms` + `atlas_upload_ms` | 0.0285 | 0.7% | Negligible (`0` atlas uploads) |
+
+---
+
+### C. High-Churn Scroll + Filter (`--mode grid10k`: 10,000 rows virtualized, `306` nodes, `26` quads, `1,107` glyphs, 120 measured frames)
+
+Wall frame time: **5.955 ms avg** (`P50: 5.807 ms`, `P95: 8.086 ms`, **167.9 FPS**). CPU+GPU pipeline sum: **5.7020 ms**.
+
+| Stage | Avg Time (ms) | Share (%) | Status |
+| --- | ---: | ---: | --- |
+| **`layout_ms` (`UiTree::build_and_layout`)** | **4.4032** | **77.2%** | **Primary Bottleneck (worse at 306 nodes than 1,647)** |
+| **`text_layout_ms` (`TextEngine` uncached cells)** | **1.0578** | **18.5%** | **Secondary Bottleneck (5x higher than `controls`)** |
+| `gpu_submit_ms` | 0.1223 | 2.1% | Very Fast |
+| `view_ms` | 0.0459 | 0.8% | Negligible (`z_virtual_table`) |
+| `quad_prep_ms` + `collect_ms` + `acquire_ms` + `present_ms` | 0.0728 | 1.3% | Negligible |
+
+---
+
+## 2. Root Cause Bottlenecks (Code-Verified)
+
+### Bottleneck #1 (85.6% in Controls / 77.2% in Grid10k): Full Tree Rebuild & `taffy.clear()` Every Frame
+- **Location**: `UiTree::build_and_layout` (`crates/ui/zero-ui-core/src/tree.rs:73-161`) and `WindowEvent::RedrawRequested` (`crates/ui/zero-ui/src/app.rs:316-360`).
+- **What happens today**:
+  1. Every redraw (including pure pointer hover changes in `CursorMoved`) calls `self.app.view(&self.ctx)` and **`self.taffy.clear()`**, destroying all 1,647 `TaffyTree` nodes, re-converting `Style -> taffy::Style`, re-inserting leaves and child arrays, and solving Flexbox layout from zero.
+  2. In `collect_draw_list`, every `ElementKind::Text(s)` does `s.clone()`, and every `TextEngine::measure(...)` call allocates an owned `text.to_string()` on the heap just to construct `MeasureKey` for a hash lookup.
+
+### Bottleneck #2 (18.5% in Grid10k + Major Cause of `layout_ms` Spike on Scroll): Double Text Shaping on Cache Misses
+- **Location**: `TextEngine::measure` and `TextEngine::layout_text_instances` (`crates/ui/zero-ui-render/src/text.rs:125-330`).
+- **What happens today**:
+  - When scrolling through 10,000 rows (`grid10k`), ~132 unseen cell strings (`SKU-xxxxx`, price, stock) enter the viewport each frame.
+  - Step A: `taffy` invokes `TextMeasurer::measure` (`font_size` in logical px), which creates a `cosmic_text::Buffer`, runs HarfBuzz/rustybuzz shaping, and **discards all shaped glyph positions**, caching only `(w, h)`.
+  - Step B: `render_profiled` calls `TextEngine::layout_text_instances` (`font_size * scale`), **misses `shape_cache` for the same unseen cell text**, and creates a second `cosmic_text::Buffer` to shape the exact same string a second time!
+  - Even on cache hits, `layout_text_instances` still allocates `ShapeKey { text: cmd.text.clone(), ... }` and `render_profiled` allocates fresh `Vec<QuadInstance>` and `Vec<TexInstance>` buffers each frame.
+
+### Bottleneck #3 (100% GPU Init = 180 ms + 240 MB RAM Baseline): Uncached WGSL/DX12 Init & Full Font DB Scan
+- **Location**: `GpuRenderer::new_with_vsync` (`crates/ui/zero-ui-render/src/gpu.rs:208-290`) and `TextEngine::new` (`text.rs:64`).
+- **What happens today**:
+  - `wgpu::Instance::default()` probes all backends, compiles `shader.wgsl` without a persistent `PipelineCache` (`cache: None`), and `FontSystem::new()` scans the entire Windows font directory synchronously before the first window frame appears.
+  - Resident footprint reaches `~240 MB` working set / `~200 MB` private bytes immediately from DX12/Vulkan driver allocations + full font database + `4 MB` RGBA glyph atlas (`1024x1024x4`).
+
+### Bottleneck #4 (Architectural / Correctness Ceiling): Unlayered 2-Pass Draw Ordering & Synchronous Full-Atlas Upload
+- **Location**: `GpuRenderer::render_profiled` (`crates/ui/zero-ui-render/src/gpu.rs:568-745`).
+- **What happens today**:
+  - Whenever any glyph rasterizes (`atlas_dirty = true`), `take_dirty_atlas()` uploads the full **4 MB** (`1024x1024x4`) texture (`0.675 ms` first frame; grows with dynamic typing/scrolling) rather than uploading only the dirty bounding rows (`cursor_y .. cursor_y + shelf_h`).
+  - Render order strictly draws all quads (`quad_pipeline`), then all images, then all text (`atlas_bind_group`). Expanding desktop controls (e.g., `z_select` floating menus, tooltips, modals, popovers) requires z-layer / command-run batching so overlay quads occlude underlying text cleanly.
+  - Scroll containers currently manage row indices manually (`z_virtual_table`) rather than having a built-in clipped `z_scroll_view` with native scrollbar hit-testing and wheel state.
+
+---
+
+## 3. Prioritized Optimization & Capability Roadmap
+
+| Priority | Initiative | Target Stage / Issue | Expected Impact |
+| --- | --- | --- | --- |
+| **P0 (Quick Wins)** | 1. Unify text measure + shape cache at `scale = 1.0` (single `cosmic_text::Buffer` pass) + zero-alloc `hashbrown::HashTable` / `Equivalent` lookup on `&str` (no `.to_string()` per lookup) + scratch `Vec` reuse in `GpuRenderer` | `grid10k` `layout_ms` (`4.40 ms`) + `text_layout_ms` (`1.06 ms`) | **-50% to -70%** frame time on scrolling (`~5.7 ms` -> `~1.8–2.5 ms`) |
+| **P0 (Quick Wins)** | 2. Paint-only fast path for hover/cursor-move in `app.rs` (skip `view()` + `taffy` when layout inputs are unchanged) + dirty-row `write_texture` for `TextEngine` atlas | Hover redraw (`3.68 ms` -> `<0.25 ms`) + atlas uploads (`4 MB` -> `<32 KB`) | Instant hover responsiveness & elimination of mid-scroll upload stalls |
+| **P1 (Architecture)** | 3. Incremental retained `UiTree` diffing (keyed node reconciliation, mutate `taffy::Style` only on changed nodes) + `TextCache`/`Arc<str>` instead of `String::clone` | `controls` `layout_ms` (`3.68 ms`, 85.6% of frame) | **-60% to -80%** layout CPU time on large dashboards (`500+` controls -> **400+ FPS**) |
+| **P1 (Architecture)** | 4. Z-index / Paint-Layer run batching (flush `(quad, tex)` batches per z-layer) + built-in `z_scroll_view` primitive | Correct overlays (`z_select` popups, modals, tooltips, nested scroll) | Unlocks full desktop window/popup composition while keeping <10 draw calls |
+| **P1 (Startup/RAM)** | 5. `wgpu::PipelineCache` persistence on disk + lazy/subset font loading (`FontSystem::new_with_locale_and_db` with UI font priority) + async shell splash readiness | `gpu_init_ms` (`180 ms`) + `font_init_ms` (`52 ms`) + RAM (`240 MB`) | Reduces cold startup toward **<150–180 ms** and lowers idle font memory |
+| **P2 (Desktop Parity)** | 6. Rich text selection/caret editing + OS clipboard (`arboard`), IME composition pre-edit (`WindowEvent::Ime`), and accessibility (`accesskit`) | Enterprise ERP form parity with WinForms/WPF | Production readiness for full `ZView` / SCADA / ERP desktop migration |

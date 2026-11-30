@@ -82,11 +82,24 @@ struct BenchApp {
     target_frames: usize,
     warmup_frames: usize,
     out_path: Option<PathBuf>,
+    profile: bool,
     process_start: Instant,
     last_frame_done: Option<Instant>,
     tick: u64,
     frame_wall_ms: Vec<f64>,
     frame_render_ms: Vec<f64>,
+    prof_view_ms: f64,
+    prof_layout_ms: f64,
+    prof_collect_ms: f64,
+    prof_acquire_ms: f64,
+    prof_quad_ms: f64,
+    prof_text_ms: f64,
+    prof_atlas_ms: f64,
+    prof_submit_ms: f64,
+    prof_present_ms: f64,
+    prof_atlas_uploads: usize,
+    prof_last_quads: usize,
+    prof_last_texts: usize,
     control_values: Vec<(String, String, f32, bool)>,
     rows: Vec<InventoryRow>,
     filtered: Vec<usize>,
@@ -95,7 +108,13 @@ struct BenchApp {
 }
 
 impl BenchApp {
-    fn new(mode: BenchMode, target_frames: usize, out_path: Option<PathBuf>, start: Instant) -> Self {
+    fn new(
+        mode: BenchMode,
+        target_frames: usize,
+        out_path: Option<PathBuf>,
+        profile: bool,
+        start: Instant,
+    ) -> Self {
         let mut control_values = Vec::with_capacity(125);
         for i in 0..125 {
             control_values.push((
@@ -128,11 +147,24 @@ impl BenchApp {
             target_frames,
             warmup_frames: 15,
             out_path,
+            profile,
             process_start: start,
             last_frame_done: None,
             tick: 0,
             frame_wall_ms: Vec::with_capacity(target_frames),
             frame_render_ms: Vec::with_capacity(target_frames),
+            prof_view_ms: 0.0,
+            prof_layout_ms: 0.0,
+            prof_collect_ms: 0.0,
+            prof_acquire_ms: 0.0,
+            prof_quad_ms: 0.0,
+            prof_text_ms: 0.0,
+            prof_atlas_ms: 0.0,
+            prof_submit_ms: 0.0,
+            prof_present_ms: 0.0,
+            prof_atlas_uploads: 0,
+            prof_last_quads: 0,
+            prof_last_texts: 0,
             control_values,
             rows,
             filtered,
@@ -191,6 +223,61 @@ impl BenchApp {
             detail
         );
         println!("{json}");
+        if self.profile {
+            let n = self.frame_wall_ms.len().max(1) as f64;
+            let sp = &ctx.startup_profile;
+            let prof_json = if self.frame_wall_ms.is_empty() {
+                let fp = &ctx.last_frame_profile;
+                format!(
+                    "{{\"profile_mode\":\"{}\",\"font_init_ms\":{:.3},\"window_create_ms\":{:.3},\"gpu_init_ms\":{:.3},\"first_view_ms\":{:.3},\"first_layout_ms\":{:.3},\"first_collect_ms\":{:.3},\"first_acquire_ms\":{:.3},\"first_quad_ms\":{:.3},\"first_text_ms\":{:.3},\"first_atlas_ms\":{:.3},\"first_submit_ms\":{:.3},\"first_present_ms\":{:.3}}}",
+                    self.mode.as_str(),
+                    sp.font_init_ms,
+                    sp.window_create_ms,
+                    sp.gpu_init_ms,
+                    fp.view_ms,
+                    fp.layout_ms,
+                    fp.collect_ms,
+                    fp.render.acquire_ms,
+                    fp.render.quad_prep_ms,
+                    fp.render.text_layout_ms,
+                    fp.render.atlas_upload_ms,
+                    fp.render.gpu_submit_ms,
+                    fp.render.present_ms,
+                )
+            } else {
+                format!(
+                    "{{\"profile_mode\":\"{}\",\"frames\":{},\"nodes\":{},\"quads\":{},\"text_instances\":{},\"atlas_uploads\":{},\"font_init_ms\":{:.3},\"gpu_init_ms\":{:.3},\"view_ms\":{:.4},\"layout_ms\":{:.4},\"collect_ms\":{:.4},\"acquire_ms\":{:.4},\"quad_prep_ms\":{:.4},\"text_layout_ms\":{:.4},\"atlas_upload_ms\":{:.4},\"gpu_submit_ms\":{:.4},\"present_ms\":{:.4},\"sum_measured_ms\":{:.4}}}",
+                    self.mode.as_str(),
+                    self.frame_wall_ms.len(),
+                    ctx.node_count,
+                    self.prof_last_quads,
+                    self.prof_last_texts,
+                    self.prof_atlas_uploads,
+                    sp.font_init_ms,
+                    sp.gpu_init_ms,
+                    self.prof_view_ms / n,
+                    self.prof_layout_ms / n,
+                    self.prof_collect_ms / n,
+                    self.prof_acquire_ms / n,
+                    self.prof_quad_ms / n,
+                    self.prof_text_ms / n,
+                    self.prof_atlas_ms / n,
+                    self.prof_submit_ms / n,
+                    self.prof_present_ms / n,
+                    (self.prof_view_ms
+                        + self.prof_layout_ms
+                        + self.prof_collect_ms
+                        + self.prof_acquire_ms
+                        + self.prof_quad_ms
+                        + self.prof_text_ms
+                        + self.prof_atlas_ms
+                        + self.prof_submit_ms
+                        + self.prof_present_ms)
+                        / n,
+                )
+            };
+            println!("{prof_json}");
+        }
         if let Some(ref p) = self.out_path {
             if let Some(parent) = p.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -222,6 +309,23 @@ impl ZApplication for BenchApp {
                     let wall_ms = now.duration_since(prev).as_secs_f64() * 1000.0;
                     self.frame_wall_ms.push(wall_ms);
                     self.frame_render_ms.push(frame_ms);
+                    if self.profile {
+                        let fp = &ctx.last_frame_profile;
+                        self.prof_view_ms += fp.view_ms;
+                        self.prof_layout_ms += fp.layout_ms;
+                        self.prof_collect_ms += fp.collect_ms;
+                        self.prof_acquire_ms += fp.render.acquire_ms;
+                        self.prof_quad_ms += fp.render.quad_prep_ms;
+                        self.prof_text_ms += fp.render.text_layout_ms;
+                        self.prof_atlas_ms += fp.render.atlas_upload_ms;
+                        self.prof_submit_ms += fp.render.gpu_submit_ms;
+                        self.prof_present_ms += fp.render.present_ms;
+                        if fp.render.atlas_uploaded {
+                            self.prof_atlas_uploads += 1;
+                        }
+                        self.prof_last_quads = fp.render.quad_count;
+                        self.prof_last_texts = fp.render.text_instance_count;
+                    }
                 }
             }
             self.last_frame_done = Some(now);
@@ -360,6 +464,7 @@ fn main() {
     let mut mode = BenchMode::Startup;
     let mut frames = 120usize;
     let mut out_path: Option<PathBuf> = None;
+    let mut profile = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -380,12 +485,15 @@ fn main() {
                 out_path = Some(PathBuf::from(&args[i + 1]));
                 i += 1;
             }
+            "--profile" => {
+                profile = true;
+            }
             _ => {}
         }
         i += 1;
     }
 
-    let app = BenchApp::new(mode, frames, out_path, process_start);
+    let app = BenchApp::new(mode, frames, out_path, profile, process_start);
     if let Err(err) = run_with_options(
         RunOptions {
             title: format!("ZeroUI Bench - {}", mode.as_str()),

@@ -2,7 +2,8 @@ pub mod app;
 pub mod widgets;
 
 pub use app::{
-    run, run_headless_smoke_test, run_with_options, AppEvent, RunOptions, UiContext, ZApplication,
+    run, run_headless_smoke_test, run_with_options, AppEvent, FrameProfile, RunOptions,
+    StartupProfile, UiContext, ZApplication,
 };
 pub use widgets::{
     z_alert, z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary,
@@ -14,7 +15,7 @@ pub use widgets::{
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
-pub use zero_ui_render::{GpuRenderer, TextEngine};
+pub use zero_ui_render::{GpuRenderer, RenderTimings, TextEngine};
 
 #[cfg(test)]
 mod tests {

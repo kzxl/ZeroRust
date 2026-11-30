@@ -1,7 +1,7 @@
 pub mod gpu;
 pub mod text;
 
-pub use gpu::GpuRenderer;
+pub use gpu::{GpuRenderer, RenderTimings};
 pub use text::TextEngine;
 
 #[cfg(test)]

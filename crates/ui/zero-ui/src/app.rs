@@ -10,7 +10,22 @@ use zero_image::PixelBuffer;
 use zero_ui_core::{
     ActionId, DrawList, Element, ImageHandle, Rect, TextMeasurer, UiTree, ZTheme,
 };
-use zero_ui_render::{GpuRenderer, TextEngine};
+use zero_ui_render::{GpuRenderer, RenderTimings, TextEngine};
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StartupProfile {
+    pub font_init_ms: f64,
+    pub window_create_ms: f64,
+    pub gpu_init_ms: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FrameProfile {
+    pub view_ms: f64,
+    pub layout_ms: f64,
+    pub collect_ms: f64,
+    pub render: RenderTimings,
+}
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -38,6 +53,8 @@ pub struct UiContext {
     pub inspector_enabled: bool,
     pub continuous_redraw: bool,
     pub present_mode: &'static str,
+    pub startup_profile: StartupProfile,
+    pub last_frame_profile: FrameProfile,
     should_exit: bool,
     next_handle_id: u64,
     pending_uploads: Vec<PendingUpload>,
@@ -61,6 +78,8 @@ impl UiContext {
             inspector_enabled: false,
             continuous_redraw: false,
             present_mode: "None",
+            startup_profile: StartupProfile::default(),
+            last_frame_profile: FrameProfile::default(),
             should_exit: false,
             next_handle_id: 1,
             pending_uploads: Vec::new(),
@@ -170,13 +189,18 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 self.init_height,
             ));
 
+        let t_win = Instant::now();
         match event_loop.create_window(attrs) {
             Ok(win) => {
+                self.ctx.startup_profile.window_create_ms = t_win.elapsed().as_secs_f64() * 1000.0;
                 let win = Arc::new(win);
                 let phys = win.inner_size();
+                let t_gpu = Instant::now();
                 match GpuRenderer::new_with_vsync(win.clone(), phys.width, phys.height, self.vsync)
                 {
                     Ok(gpu) => {
+                        self.ctx.startup_profile.gpu_init_ms =
+                            t_gpu.elapsed().as_secs_f64() * 1000.0;
                         self.ctx.present_mode = gpu.present_mode_name();
                         self.gpu = Some(gpu);
                     }
@@ -313,28 +337,44 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     (self.init_width as f32, self.init_height as f32, 1.0)
                 };
 
+                let t_view = Instant::now();
                 let root = self.app.view(&self.ctx);
+                let view_ms = t_view.elapsed().as_secs_f64() * 1000.0;
+
+                let t_layout = Instant::now();
                 self.tree
                     .build_and_layout(root, lw, lh, &mut self.text_engine);
+                let layout_ms = t_layout.elapsed().as_secs_f64() * 1000.0;
+
+                let t_collect = Instant::now();
                 self.tree.collect_draw_list(
                     Rect::new(0.0, 0.0, lw, lh),
                     self.hovered_action,
                     self.ctx.inspector_enabled,
                     &mut self.draw_list,
                 );
+                let collect_ms = t_collect.elapsed().as_secs_f64() * 1000.0;
                 self.ctx.node_count = self.draw_list.node_count;
                 self.ctx.culled_count = self.draw_list.culled_count;
 
+                let mut render_timings = RenderTimings::default();
                 if let Some(ref mut gpu) = self.gpu {
-                    if let Err(err) = gpu.render(
+                    match gpu.render_profiled(
                         &self.draw_list,
                         &mut self.text_engine,
                         self.ctx.theme.bg_primary,
                         scale,
                     ) {
-                        eprintln!("[ZeroUI] Frame render failed: {err}");
+                        Ok(t) => render_timings = t,
+                        Err(err) => eprintln!("[ZeroUI] Frame render failed: {err}"),
                     }
                 }
+                self.ctx.last_frame_profile = FrameProfile {
+                    view_ms,
+                    layout_ms,
+                    collect_ms,
+                    render: render_timings,
+                };
 
                 self.frame_index += 1;
                 let frame_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
@@ -399,16 +439,20 @@ pub fn run<A: ZApplication + 'static>(
 
 pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| format!("EventLoop error: {e}"))?;
+    let t_font = Instant::now();
+    let text_engine = TextEngine::new();
+    let mut ctx = UiContext::new(ZTheme::clean_light());
+    ctx.startup_profile.font_init_ms = t_font.elapsed().as_secs_f64() * 1000.0;
     let mut state = RunnerState {
         title: opts.title,
         init_width: opts.width,
         init_height: opts.height,
         vsync: opts.vsync,
         app,
-        ctx: UiContext::new(ZTheme::clean_light()),
+        ctx,
         window: None,
         gpu: None,
-        text_engine: TextEngine::new(),
+        text_engine,
         tree: UiTree::new(),
         draw_list: DrawList::default(),
         cursor_pos: (0.0, 0.0),
