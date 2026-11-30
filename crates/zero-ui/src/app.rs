@@ -152,16 +152,21 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 self.init_height,
             ));
 
-        if let Ok(win) = event_loop.create_window(attrs) {
-            let win = Arc::new(win);
-            let phys = win.inner_size();
-            if let Ok(gpu) = GpuRenderer::new(win.clone(), phys.width, phys.height) {
-                self.gpu = Some(gpu);
+        match event_loop.create_window(attrs) {
+            Ok(win) => {
+                let win = Arc::new(win);
+                let phys = win.inner_size();
+                match GpuRenderer::new(win.clone(), phys.width, phys.height) {
+                    Ok(gpu) => self.gpu = Some(gpu),
+                    Err(err) => eprintln!("[ZeroUI] GPU init failed: {err}"),
+                }
+                win.focus_window();
+                self.window = Some(win);
+                self.app.on_init(&mut self.ctx);
+                self.flush_gpu_resources();
+                self.request_redraw();
             }
-            self.window = Some(win);
-            self.app.on_init(&mut self.ctx);
-            self.flush_gpu_resources();
-            self.request_redraw();
+            Err(err) => eprintln!("[ZeroUI] Window creation failed: {err}"),
         }
     }
 
@@ -288,12 +293,14 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 self.ctx.culled_count = self.draw_list.culled_count;
 
                 if let Some(ref mut gpu) = self.gpu {
-                    let _ = gpu.render(
+                    if let Err(err) = gpu.render(
                         &self.draw_list,
                         &mut self.text_engine,
                         self.ctx.theme.bg_primary,
                         scale,
-                    );
+                    ) {
+                        eprintln!("[ZeroUI] Frame render failed: {err}");
+                    }
                 }
             }
             _ => {}

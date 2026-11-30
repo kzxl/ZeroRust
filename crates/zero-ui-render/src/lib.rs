@@ -30,4 +30,41 @@ mod tests {
         assert!(!instances.is_empty());
         assert!(engine.take_dirty_atlas().is_some());
     }
+
+    #[test]
+    fn wgsl_shader_compiles_with_zero_validation_errors() {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .or_else(|| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            }))
+        })
+        .expect("headless GPU or WARP adapter should be available for WGSL validation");
+
+        let (device, _queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("ZeroUI Headless Validation Device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+            },
+            None,
+        ))
+        .expect("headless GPU device request should succeed");
+
+        device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let _pipelines = gpu::create_pipelines(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
+        let validation_err = pollster::block_on(device.pop_error_scope());
+        assert!(
+            validation_err.is_none(),
+            "WGSL/pipeline validation error detected: {validation_err:?}"
+        );
+    }
 }

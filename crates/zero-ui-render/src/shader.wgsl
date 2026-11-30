@@ -67,19 +67,26 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0, 0.0))) - r;
 }
 
+fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
+    let low = c / 12.92;
+    let high = pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(low, high, c > vec3<f32>(0.04045));
+}
+
 @fragment
 fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
+    let r = min(in.params.x, min(in.half_size.x, in.half_size.y));
+    let bw = in.params.y;
+    let dist = sd_rounded_box(in.local_pos, in.half_size, r);
+    // Compute derivatives in uniform control flow before any discard.
+    let aa = max(fwidth(dist), 0.75);
+    let outer_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, dist);
+
     let c = in.clip_rect;
     if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
         in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
         discard;
     }
-
-    let r = min(in.params.x, min(in.half_size.x, in.half_size.y));
-    let bw = in.params.y;
-    let dist = sd_rounded_box(in.local_pos, in.half_size, r);
-    let aa = max(fwidth(dist), 0.75);
-    let outer_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, dist);
 
     var color = in.bg_color;
     if (bw > 0.0 && in.border_color.a > 0.001) {
@@ -91,7 +98,7 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     if (color.a <= 0.001) {
         discard;
     }
-    return color;
+    return vec4<f32>(srgb_to_linear(color.rgb), color.a);
 }
 
 // ============================================================
@@ -142,16 +149,18 @@ fn vs_tex(in: TexIn) -> TexOut {
 
 @fragment
 fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
+    // Sample with implicit LOD in uniform control flow before any discard.
+    let texel = textureSample(t_diffuse, s_diffuse, in.uv);
+
     let c = in.clip_rect;
     if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
         in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
         discard;
     }
 
-    let texel = textureSample(t_diffuse, s_diffuse, in.uv);
-    var out_color = texel * in.tint;
+    var out_color = texel * vec4<f32>(srgb_to_linear(in.tint.rgb), in.tint.a);
     if (in.mode == 1u) {
-        out_color = vec4<f32>(in.tint.rgb, texel.a * in.tint.a);
+        out_color = vec4<f32>(srgb_to_linear(in.tint.rgb), texel.a * in.tint.a);
     }
     if (out_color.a <= 0.001) {
         discard;
