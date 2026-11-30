@@ -16,9 +16,11 @@ use zero_ui_render::{GpuRenderer, TextEngine};
 pub enum AppEvent {
     Click(ActionId),
     KeyPress(KeyCode),
+    TextInput(String),
     MouseWheel { delta_y: f32, x: f32, y: f32 },
     MouseDrag { dx: f32, dy: f32 },
     DroppedFile(PathBuf),
+    FrameRendered { frame_index: u64, frame_ms: f64 },
 }
 
 struct PendingUpload {
@@ -34,6 +36,9 @@ pub struct UiContext {
     pub node_count: usize,
     pub culled_count: usize,
     pub inspector_enabled: bool,
+    pub continuous_redraw: bool,
+    pub present_mode: &'static str,
+    should_exit: bool,
     next_handle_id: u64,
     pending_uploads: Vec<PendingUpload>,
     pending_removals: Vec<ImageHandle>,
@@ -54,11 +59,22 @@ impl UiContext {
             node_count: 0,
             culled_count: 0,
             inspector_enabled: false,
+            continuous_redraw: false,
+            present_mode: "None",
+            should_exit: false,
             next_handle_id: 1,
             pending_uploads: Vec::new(),
             pending_removals: Vec::new(),
             pending_title: None,
         }
+    }
+
+    pub fn set_continuous_redraw(&mut self, enabled: bool) {
+        self.continuous_redraw = enabled;
+    }
+
+    pub fn request_exit(&mut self) {
+        self.should_exit = true;
     }
 
     pub fn upload_image(&mut self, buffer: &PixelBuffer) -> ImageHandle {
@@ -104,6 +120,7 @@ struct RunnerState<A: ZApplication> {
     title: String,
     init_width: u32,
     init_height: u32,
+    vsync: bool,
     app: A,
     ctx: UiContext,
     window: Option<Arc<Window>>,
@@ -116,6 +133,7 @@ struct RunnerState<A: ZApplication> {
     dragging: bool,
     last_drag_pos: (f32, f32),
     last_frame_at: Instant,
+    frame_index: u64,
 }
 
 impl<A: ZApplication> RunnerState<A> {
@@ -156,8 +174,12 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
             Ok(win) => {
                 let win = Arc::new(win);
                 let phys = win.inner_size();
-                match GpuRenderer::new(win.clone(), phys.width, phys.height) {
-                    Ok(gpu) => self.gpu = Some(gpu),
+                match GpuRenderer::new_with_vsync(win.clone(), phys.width, phys.height, self.vsync)
+                {
+                    Ok(gpu) => {
+                        self.ctx.present_mode = gpu.present_mode_name();
+                        self.gpu = Some(gpu);
+                    }
                     Err(err) => eprintln!("[ZeroUI] GPU init failed: {err}"),
                 }
                 win.focus_window();
@@ -258,6 +280,14 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                             self.ctx.inspector_enabled = !self.ctx.inspector_enabled;
                         } else {
                             self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
+                            if let Some(txt) = &event.text {
+                                let printable: String =
+                                    txt.chars().filter(|c| !c.is_control()).collect();
+                                if !printable.is_empty() {
+                                    self.app
+                                        .update(AppEvent::TextInput(printable), &mut self.ctx);
+                                }
+                            }
                             self.flush_gpu_resources();
                         }
                         self.request_redraw();
@@ -265,9 +295,12 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 }
             }
             WindowEvent::RedrawRequested => {
-                let now = Instant::now();
-                let dt = now.duration_since(self.last_frame_at).as_secs_f32().max(0.0001);
-                self.last_frame_at = now;
+                let frame_start = Instant::now();
+                let dt = frame_start
+                    .duration_since(self.last_frame_at)
+                    .as_secs_f32()
+                    .max(0.0001);
+                self.last_frame_at = frame_start;
                 self.ctx.fps = 1.0 / dt;
 
                 self.flush_gpu_resources();
@@ -302,8 +335,47 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                         eprintln!("[ZeroUI] Frame render failed: {err}");
                     }
                 }
+
+                self.frame_index += 1;
+                let frame_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
+                self.app.update(
+                    AppEvent::FrameRendered {
+                        frame_index: self.frame_index,
+                        frame_ms,
+                    },
+                    &mut self.ctx,
+                );
+                self.flush_gpu_resources();
+
+                if self.ctx.should_exit {
+                    if let Some(ref gpu) = self.gpu {
+                        gpu.wait_idle();
+                    }
+                    event_loop.exit();
+                } else if self.ctx.continuous_redraw {
+                    self.request_redraw();
+                }
             }
             _ => {}
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    pub vsync: bool,
+}
+
+impl Default for RunOptions {
+    fn default() -> Self {
+        Self {
+            title: "ZeroUI App".to_string(),
+            width: 1280,
+            height: 800,
+            vsync: true,
         }
     }
 }
@@ -314,11 +386,24 @@ pub fn run<A: ZApplication + 'static>(
     height: u32,
     app: A,
 ) -> Result<(), String> {
+    run_with_options(
+        RunOptions {
+            title: title.into(),
+            width,
+            height,
+            vsync: true,
+        },
+        app,
+    )
+}
+
+pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| format!("EventLoop error: {e}"))?;
     let mut state = RunnerState {
-        title: title.into(),
-        init_width: width,
-        init_height: height,
+        title: opts.title,
+        init_width: opts.width,
+        init_height: opts.height,
+        vsync: opts.vsync,
         app,
         ctx: UiContext::new(ZTheme::clean_light()),
         window: None,
@@ -331,6 +416,7 @@ pub fn run<A: ZApplication + 'static>(
         dragging: false,
         last_drag_pos: (0.0, 0.0),
         last_frame_at: Instant::now(),
+        frame_index: 0,
     };
     event_loop
         .run_app(&mut state)

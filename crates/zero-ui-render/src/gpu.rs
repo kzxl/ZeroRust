@@ -193,8 +193,42 @@ pub struct GpuRenderer {
     sampler: wgpu::Sampler,
     atlas_texture: wgpu::Texture,
     atlas_bind_group: wgpu::BindGroup,
+    quad_vb: Option<(wgpu::Buffer, usize)>,
+    text_vb: Option<(wgpu::Buffer, usize)>,
+    wire_vb: Option<(wgpu::Buffer, usize)>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
+}
+
+fn upload_instances<T: Pod>(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    slot: &mut Option<(wgpu::Buffer, usize)>,
+    label: &str,
+    data: &[T],
+) -> bool {
+    if data.is_empty() {
+        return false;
+    }
+    let bytes: &[u8] = bytemuck::cast_slice(data);
+    let need = bytes.len();
+    let can_reuse = slot.as_ref().is_some_and(|(_, cap)| need <= *cap);
+    if can_reuse {
+        if let Some((ref buf, _)) = slot {
+            queue.write_buffer(buf, 0, bytes);
+        }
+    } else {
+        let cap = need.next_power_of_two().max(4096);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: cap as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytes);
+        *slot = Some((buf, cap));
+    }
+    true
 }
 
 impl GpuRenderer {
@@ -202,6 +236,15 @@ impl GpuRenderer {
         target: impl Into<wgpu::SurfaceTarget<'static>>,
         width: u32,
         height: u32,
+    ) -> Result<Self, String> {
+        Self::new_with_vsync(target, width, height, true)
+    }
+
+    pub fn new_with_vsync(
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        width: u32,
+        height: u32,
+        vsync: bool,
     ) -> Result<Self, String> {
         let instance = wgpu::Instance::default();
         let surface = instance
@@ -241,12 +284,22 @@ impl GpuRenderer {
             .find(|f| f.is_srgb())
             .unwrap_or(caps.formats[0]);
 
+        let present_mode = if vsync {
+            wgpu::PresentMode::AutoVsync
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
             width: width.max(1),
             height: height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
+            present_mode,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
@@ -329,9 +382,27 @@ impl GpuRenderer {
             sampler,
             atlas_texture,
             atlas_bind_group,
+            quad_vb: None,
+            text_vb: None,
+            wire_vb: None,
             images: HashMap::new(),
             next_image_id: 1,
         })
+    }
+
+    pub fn present_mode_name(&self) -> &'static str {
+        match self.config.present_mode {
+            wgpu::PresentMode::Immediate => "Immediate",
+            wgpu::PresentMode::Mailbox => "Mailbox",
+            wgpu::PresentMode::Fifo => "Fifo",
+            wgpu::PresentMode::FifoRelaxed => "FifoRelaxed",
+            wgpu::PresentMode::AutoVsync => "AutoVsync",
+            wgpu::PresentMode::AutoNoVsync => "AutoNoVsync",
+        }
+    }
+
+    pub fn wait_idle(&self) {
+        self.device.poll(wgpu::Maintain::Wait);
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -514,35 +585,27 @@ impl GpuRenderer {
             );
         }
 
-        let quad_vb = if !quad_instances.is_empty() {
-            Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Quad VB"),
-                contents: bytemuck::cast_slice(&quad_instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
-        } else {
-            None
-        };
-
-        let wire_vb = if !wireframe_instances.is_empty() {
-            Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Wire VB"),
-                contents: bytemuck::cast_slice(&wireframe_instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
-        } else {
-            None
-        };
-
-        let text_vb = if !text_instances.is_empty() {
-            Some(self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Text VB"),
-                contents: bytemuck::cast_slice(&text_instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
-        } else {
-            None
-        };
+        let has_quads = upload_instances(
+            &self.device,
+            &self.queue,
+            &mut self.quad_vb,
+            "Quad VB",
+            &quad_instances,
+        );
+        let has_wires = upload_instances(
+            &self.device,
+            &self.queue,
+            &mut self.wire_vb,
+            "Wire VB",
+            &wireframe_instances,
+        );
+        let has_texts = upload_instances(
+            &self.device,
+            &self.queue,
+            &mut self.text_vb,
+            "Text VB",
+            &text_instances,
+        );
 
         let img_vbs: Vec<(ImageHandle, wgpu::Buffer)> = draw_list
             .images
@@ -614,11 +677,13 @@ impl GpuRenderer {
                 occlusion_query_set: None,
             });
 
-            if let Some(ref vb) = quad_vb {
-                pass.set_pipeline(&self.quad_pipeline);
-                pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.draw(0..6, 0..quad_instances.len() as u32);
+            if has_quads {
+                if let Some((ref vb, _)) = self.quad_vb {
+                    pass.set_pipeline(&self.quad_pipeline);
+                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.draw(0..6, 0..quad_instances.len() as u32);
+                }
             }
 
             for (handle, vb) in &img_vbs {
@@ -631,19 +696,23 @@ impl GpuRenderer {
                 }
             }
 
-            if let Some(ref vb) = text_vb {
-                pass.set_pipeline(&self.tex_pipeline);
-                pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                pass.set_bind_group(1, &self.atlas_bind_group, &[]);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.draw(0..6, 0..text_instances.len() as u32);
+            if has_texts {
+                if let Some((ref vb, _)) = self.text_vb {
+                    pass.set_pipeline(&self.tex_pipeline);
+                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                    pass.set_bind_group(1, &self.atlas_bind_group, &[]);
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.draw(0..6, 0..text_instances.len() as u32);
+                }
             }
 
-            if let Some(ref vb) = wire_vb {
-                pass.set_pipeline(&self.quad_pipeline);
-                pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                pass.set_vertex_buffer(0, vb.slice(..));
-                pass.draw(0..6, 0..wireframe_instances.len() as u32);
+            if has_wires {
+                if let Some((ref vb, _)) = self.wire_vb {
+                    pass.set_pipeline(&self.quad_pipeline);
+                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                    pass.set_vertex_buffer(0, vb.slice(..));
+                    pass.draw(0..6, 0..wireframe_instances.len() as u32);
+                }
             }
         }
 

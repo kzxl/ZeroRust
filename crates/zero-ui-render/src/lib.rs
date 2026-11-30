@@ -67,4 +67,29 @@ mod tests {
             "WGSL/pipeline validation error detected: {validation_err:?}"
         );
     }
+
+    #[test]
+    fn text_engine_caches_measurement_and_shaping() {
+        let mut engine = TextEngine::new();
+        let d1 = engine.measure("ZeroUI Benchmark SKU-0001", 13.0, true, false, Some(240.0));
+        let d2 = engine.measure("ZeroUI Benchmark SKU-0001", 13.0, true, false, Some(240.0));
+        assert_eq!(d1, d2);
+
+        let cmd = TextCmd {
+            rect: Rect::new(12.0, 24.0, 240.0, d1.1),
+            text: "ZeroUI Benchmark SKU-0001".to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 13.0,
+            bold: true,
+            mono: false,
+            clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        };
+        let mut inst1 = Vec::new();
+        let mut inst2 = Vec::new();
+        engine.layout_text_instances(&cmd, 1.0, &mut inst1);
+        engine.layout_text_instances(&cmd, 1.0, &mut inst2);
+        assert_eq!(inst1.len(), inst2.len());
+        assert!(!inst1.is_empty());
+        assert_eq!(engine.cache_counts(), (1, 1));
+    }
 }

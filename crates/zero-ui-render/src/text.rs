@@ -6,6 +6,32 @@ use std::collections::HashMap;
 use zero_ui_core::{TextCmd, TextMeasurer};
 
 pub const ATLAS_SIZE: u32 = 1024;
+const MAX_CACHE_ENTRIES: usize = 8_192;
+
+#[derive(Hash, PartialEq, Eq)]
+struct MeasureKey {
+    text: String,
+    font_bits: u32,
+    bold: bool,
+    mono: bool,
+    max_w_px: i32,
+}
+
+#[derive(Hash, PartialEq, Eq)]
+struct ShapeKey {
+    text: String,
+    font_px_bits: u32,
+    bold: bool,
+    mono: bool,
+    max_w_px: i32,
+}
+
+#[derive(Clone, Copy)]
+struct ShapedGlyph {
+    cache_key: CacheKey,
+    x: i32,
+    y: i32,
+}
 
 #[repr(C)]
 #[derive(Copy, Clone, Pod, Zeroable)]
@@ -37,6 +63,8 @@ pub struct TextEngine {
     cursor_y: u32,
     shelf_h: u32,
     entries: HashMap<CacheKey, Option<AtlasEntry>>,
+    measure_cache: HashMap<MeasureKey, (f32, f32)>,
+    shape_cache: HashMap<ShapeKey, Vec<ShapedGlyph>>,
 }
 
 impl Default for TextEngine {
@@ -56,7 +84,13 @@ impl TextEngine {
             cursor_y: 1,
             shelf_h: 0,
             entries: HashMap::with_capacity(512),
+            measure_cache: HashMap::with_capacity(512),
+            shape_cache: HashMap::with_capacity(512),
         }
+    }
+
+    pub fn cache_counts(&self) -> (usize, usize) {
+        (self.measure_cache.len(), self.shape_cache.len())
     }
 
     pub fn take_dirty_atlas(&mut self) -> Option<&[u8]> {
@@ -80,21 +114,55 @@ impl TextEngine {
         let scale = scale_factor.max(0.5);
         let font_px = (cmd.font_size * scale).max(6.0);
         let line_h = (font_px * 1.35).ceil();
-
-        let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_px, line_h));
-        let max_w = if cmd.rect.w > 1.0 {
+        let max_w_opt = if cmd.rect.w > 1.0 {
             Some(cmd.rect.w * scale + 2.0)
         } else {
             None
         };
-        buffer.set_size(&mut self.font_system, max_w, None);
+        let max_w_px = max_w_opt.map(|w| w.round() as i32).unwrap_or(-1);
+        let shape_key = ShapeKey {
+            text: cmd.text.clone(),
+            font_px_bits: font_px.to_bits(),
+            bold: cmd.bold,
+            mono: cmd.mono,
+            max_w_px,
+        };
 
-        let attrs = make_attrs(cmd.bold, cmd.mono);
-        buffer.set_text(&mut self.font_system, &cmd.text, attrs, Shaping::Advanced);
-        buffer.shape_until_scroll(&mut self.font_system, false);
+        if !self.shape_cache.contains_key(&shape_key) {
+            if self.shape_cache.len() >= MAX_CACHE_ENTRIES {
+                self.shape_cache.clear();
+            }
+            let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_px, line_h));
+            buffer.set_size(&mut self.font_system, max_w_opt, None);
+            let attrs = make_attrs(cmd.bold, cmd.mono);
+            buffer.set_text(&mut self.font_system, &cmd.text, attrs, Shaping::Advanced);
+            buffer.shape_until_scroll(&mut self.font_system, false);
 
-        let origin_x = cmd.rect.x * scale;
-        let origin_y = cmd.rect.y * scale;
+            let mut glyphs = Vec::new();
+            for run in buffer.layout_runs() {
+                for glyph in run.glyphs.iter() {
+                    let physical = glyph.physical((0.0, run.line_y), 1.0);
+                    glyphs.push(ShapedGlyph {
+                        cache_key: physical.cache_key,
+                        x: physical.x,
+                        y: physical.y,
+                    });
+                }
+            }
+            self.shape_cache.insert(
+                ShapeKey {
+                    text: cmd.text.clone(),
+                    font_px_bits: font_px.to_bits(),
+                    bold: cmd.bold,
+                    mono: cmd.mono,
+                    max_w_px,
+                },
+                glyphs,
+            );
+        }
+
+        let ox = (cmd.rect.x * scale).round() as i32;
+        let oy = (cmd.rect.y * scale).round() as i32;
         let tint = cmd.color.to_array();
         let clip_rect = [
             cmd.clip_rect.x * scale,
@@ -103,24 +171,24 @@ impl TextEngine {
             cmd.clip_rect.h * scale,
         ];
 
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs.iter() {
-                let physical = glyph.physical((origin_x, origin_y + run.line_y), 1.0);
-                if let Some(entry) = self.get_or_rasterize_glyph(physical.cache_key) {
-                    if entry.width == 0 || entry.height == 0 {
-                        continue;
-                    }
-                    let gx = (physical.x + entry.left) as f32;
-                    let gy = (physical.y - entry.top) as f32;
-                    out.push(TexInstance {
-                        rect: [gx, gy, entry.width as f32, entry.height as f32],
-                        uv_rect: entry.uv,
-                        tint,
-                        clip_rect,
-                        mode: 1,
-                        _pad: [0; 3],
-                    });
+        // Extract slice length & copy indices to avoid borrowing `self.shape_cache` during mutable atlas lookup.
+        let shaped_count = self.shape_cache.get(&shape_key).map_or(0, Vec::len);
+        for i in 0..shaped_count {
+            let g = self.shape_cache[&shape_key][i];
+            if let Some(entry) = self.get_or_rasterize_glyph(g.cache_key) {
+                if entry.width == 0 || entry.height == 0 {
+                    continue;
                 }
+                let gx = (ox + g.x + entry.left) as f32;
+                let gy = (oy + g.y - entry.top) as f32;
+                out.push(TexInstance {
+                    rect: [gx, gy, entry.width as f32, entry.height as f32],
+                    uv_rect: entry.uv,
+                    tint,
+                    clip_rect,
+                    mode: 1,
+                    _pad: [0; 3],
+                });
             }
         }
     }
@@ -234,6 +302,21 @@ impl TextMeasurer for TextEngine {
         if text.is_empty() {
             return (0.0, (font_size * 1.35).ceil());
         }
+        let max_w_px = max_width.map(|w| w.round() as i32).unwrap_or(-1);
+        let key = MeasureKey {
+            text: text.to_string(),
+            font_bits: font_size.to_bits(),
+            bold,
+            mono,
+            max_w_px,
+        };
+        if let Some(&cached) = self.measure_cache.get(&key) {
+            return cached;
+        }
+        if self.measure_cache.len() >= MAX_CACHE_ENTRIES {
+            self.measure_cache.clear();
+        }
+
         let line_h = (font_size * 1.35).ceil();
         let mut buffer = Buffer::new(&mut self.font_system, Metrics::new(font_size, line_h));
         buffer.set_size(&mut self.font_system, max_width, None);
@@ -247,7 +330,9 @@ impl TextMeasurer for TextEngine {
             w = w.max(run.line_w);
             h = h.max(run.line_top + run.line_height);
         }
-        (w.ceil().max(1.0), h.ceil().max(line_h))
+        let dims = (w.ceil().max(1.0), h.ceil().max(line_h));
+        self.measure_cache.insert(key, dims);
+        dims
     }
 }
 

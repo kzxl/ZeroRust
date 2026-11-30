@@ -1,0 +1,142 @@
+use zero_ui_core::{box_el, col, row, spacer, text, ActionId, Color, Element, ZTheme};
+
+pub fn z_divider_v(theme: &ZTheme) -> Element {
+    box_el().w(1.0).h(18.0).bg(theme.border_subtle)
+}
+
+pub fn z_divider_h(theme: &ZTheme) -> Element {
+    box_el().w_full().h(1.0).bg(theme.border_subtle)
+}
+
+pub fn z_card(title: Option<&str>, subtitle: Option<&str>, theme: &ZTheme) -> Element {
+    let mut card = col()
+        .p(12.0)
+        .gap(8.0)
+        .rounded(8.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.border_subtle);
+
+    if title.is_some() || subtitle.is_some() {
+        let mut header = col().gap(2.0);
+        if let Some(t) = title {
+            header = header.child(text(t).font_size(13.0).bold().color(theme.text_primary));
+        }
+        if let Some(s) = subtitle {
+            header = header.child(text(s).font_size(11.5).color(theme.text_muted));
+        }
+        card = card.child(header).child(z_divider_h(theme));
+    }
+
+    card
+}
+
+pub fn z_tabs(tabs: &[(&str, ActionId)], active_index: usize, theme: &ZTheme) -> Element {
+    let mut bar = row()
+        .w_full()
+        .h(34.0)
+        .px(8.0)
+        .gap(4.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.border_subtle)
+        .items_center();
+
+    for (idx, (label, action)) in tabs.iter().enumerate() {
+        let active = idx == active_index;
+        bar = bar.child(
+            col()
+                .h(32.0)
+                .px(10.0)
+                .justify_between()
+                .items_center()
+                .hover_bg(theme.bg_hover)
+                .on_click(*action)
+                .child(box_el().h(2.0))
+                .child(
+                    text(*label)
+                        .font_size(12.5)
+                        .when(active, |t| t.bold().color(theme.primary_accent))
+                        .when(!active, |t| t.color(theme.text_secondary)),
+                )
+                .child(
+                    box_el().w_full().h(2.0).bg(if active {
+                        theme.primary_accent
+                    } else {
+                        Color::TRANSPARENT
+                    }),
+                ),
+        );
+    }
+
+    bar
+}
+
+pub fn z_sidebar_item(
+    label: &str,
+    count: Option<usize>,
+    active: bool,
+    action: ActionId,
+    theme: &ZTheme,
+) -> Element {
+    let (bg, border, fg) = if active {
+        (theme.selection_bg, theme.primary_accent, theme.primary_accent)
+    } else {
+        (Color::TRANSPARENT, Color::TRANSPARENT, theme.text_primary)
+    };
+
+    let mut item = row()
+        .w_full()
+        .h(30.0)
+        .px(10.0)
+        .gap(8.0)
+        .rounded(6.0)
+        .bg(bg)
+        .hover_bg(theme.bg_hover)
+        .border(1.0, border)
+        .items_center()
+        .on_click(action)
+        .child(
+            box_el().w(6.0).h(6.0).rounded(3.0).bg(if active {
+                theme.primary_accent
+            } else {
+                theme.text_muted
+            }),
+        )
+        .child(
+            text(label)
+                .font_size(12.5)
+                .when(active, |t| t.bold())
+                .color(fg),
+        )
+        .child(spacer());
+
+    if let Some(n) = count {
+        item = item.child(
+            text(n.to_string())
+                .font_size(11.0)
+                .mono()
+                .color(theme.text_muted),
+        );
+    }
+
+    item
+}
+
+pub fn z_breadcrumb(segments: &[(&str, Option<ActionId>)], theme: &ZTheme) -> Element {
+    let mut bar = row().gap(6.0).items_center();
+    let total = segments.len();
+    for (idx, (label, action)) in segments.iter().enumerate() {
+        let is_last = idx + 1 == total;
+        let mut node = text(*label)
+            .font_size(12.0)
+            .when(is_last, |t| t.bold().color(theme.text_primary))
+            .when(!is_last, |t| t.color(theme.text_secondary));
+        if let Some(act) = action {
+            node = node.on_click(*act);
+        }
+        bar = bar.child(node);
+        if !is_last {
+            bar = bar.child(text("/").font_size(11.5).mono().color(theme.text_muted));
+        }
+    }
+    bar
+}
