@@ -1,41 +1,88 @@
 [workspace]
 resolver = "2"
+
 members = [
-    "crates/zero-core",
-    "crates/zero-bus",
-    "crates/zero-motion",
-    "crates/zero-hal",
-    "crates/zero-dsp",
-    "crates/zero-modbus",
-    "crates/zero-ipc",
-    "crates/zero-vision",
-    "crates/zero-ethercat",
-    "crates/zero-dynamics",
-    "crates/zero-plc",
-    "crates/zero-dds",
-    "crates/zero-tinyai",
-    "crates/zero-sys",
-    "crates/zero-fastcgi",
-    "crates/zero-caddy",
-    "crates/zero-vfs",
-    "crates/zero-capture",
-    "crates/zero-codec",
-    "crates/zero-input",
-    "crates/zero-tunnel",
-    "crates/zero-zconn",
-    "crates/zero-tensor",
-    "crates/zero-photo",
-    "crates/zero-d4",
-    "crates/zero-simd",
-    "crates/zero-compute",
-    "crates/zero-compute-ffi",
-    "crates/zero-graphics-ffi",
-    "crates/zero-gateway",
-    "crates/zero-image",
-    "crates/zero-image-ffi",
-    "crates/zero-ui-core",
-    "crates/zero-ui-render",
-    "crates/zero-ui",
+    # Industrial, Robotics & Embedded Control
+    "crates/industrial/zero-core",
+    "crates/industrial/zero-bus",
+    "crates/industrial/zero-ethercat",
+    "crates/industrial/zero-motion",
+    "crates/industrial/zero-dynamics",
+    "crates/industrial/zero-plc",
+    "crates/industrial/zero-hal",
+    "crates/industrial/zero-dsp",
+    "crates/industrial/zero-modbus",
+    "crates/industrial/zero-dds",
+    "crates/industrial/zero-ipc",
+    "crates/industrial/zero-d4",
+
+    # Networking, System, Hosting & Remote Streaming
+    "crates/net/zero-sys",
+    "crates/net/zero-fastcgi",
+    "crates/net/zero-caddy",
+    "crates/net/zero-vfs",
+    "crates/net/zero-gateway",
+    "crates/net/zero-capture",
+    "crates/net/zero-codec",
+    "crates/net/zero-input",
+    "crates/net/zero-tunnel",
+    "crates/net/zero-zconn",
+
+    # High-Performance Compute, SIMD & Edge AI
+    "crates/compute/zero-simd",
+    "crates/compute/zero-compute",
+    "crates/compute/zero-compute-ffi",
+    "crates/compute/zero-tensor",
+    "crates/compute/zero-tinyai",
+
+    # Media, Vision & Imaging
+    "crates/media/zero-vision",
+    "crates/media/zero-photo",
+    "crates/media/zero-graphics-ffi",
+    "crates/media/zero-image",
+    "crates/media/zero-image-ffi",
+
+    # Desktop GPU UI Framework (ZeroUI)
+    "crates/ui/zero-ui-core",
+    "crates/ui/zero-ui-render",
+    "crates/ui/zero-ui",
+]
+
+# Default headless CI/dev target: omits wgpu/winit GUI crates (build/test UI explicitly with `-p zero-ui*`).
+default-members = [
+    "crates/industrial/zero-core",
+    "crates/industrial/zero-bus",
+    "crates/industrial/zero-ethercat",
+    "crates/industrial/zero-motion",
+    "crates/industrial/zero-dynamics",
+    "crates/industrial/zero-plc",
+    "crates/industrial/zero-hal",
+    "crates/industrial/zero-dsp",
+    "crates/industrial/zero-modbus",
+    "crates/industrial/zero-dds",
+    "crates/industrial/zero-ipc",
+    "crates/industrial/zero-d4",
+    "crates/net/zero-sys",
+    "crates/net/zero-fastcgi",
+    "crates/net/zero-caddy",
+    "crates/net/zero-vfs",
+    "crates/net/zero-gateway",
+    "crates/net/zero-capture",
+    "crates/net/zero-codec",
+    "crates/net/zero-input",
+    "crates/net/zero-tunnel",
+    "crates/net/zero-zconn",
+    "crates/compute/zero-simd",
+    "crates/compute/zero-compute",
+    "crates/compute/zero-compute-ffi",
+    "crates/compute/zero-tensor",
+    "crates/compute/zero-tinyai",
+    "crates/media/zero-vision",
+    "crates/media/zero-photo",
+    "crates/media/zero-graphics-ffi",
+    "crates/media/zero-image",
+    "crates/media/zero-image-ffi",
+    "crates/ui/zero-ui-core",
 ]
 
 [workspace.package]
@@ -45,3 +92,21 @@ authors = ["Phong Vo <phong.vo@zerouniverse.io>", "ZeroUniverse Team"]
 license = "MIT"
 repository = "https://github.com/kzxl/ZeroRust"
 categories = ["embedded", "hardware-support", "science::robotics", "no-std"]
+
+[workspace.dependencies]
+zero-core = { path = "crates/industrial/zero-core", default-features = false }
+zero-bus = { path = "crates/industrial/zero-bus", default-features = false }
+zero-motion = { path = "crates/industrial/zero-motion", default-features = false }
+zero-dsp = { path = "crates/industrial/zero-dsp", default-features = false }
+zero-capture = { path = "crates/net/zero-capture" }
+zero-codec = { path = "crates/net/zero-codec" }
+zero-input = { path = "crates/net/zero-input" }
+zero-tunnel = { path = "crates/net/zero-tunnel" }
+zero-simd = { path = "crates/compute/zero-simd", default-features = false }
+zero-compute = { path = "crates/compute/zero-compute", default-features = false }
+zero-tensor = { path = "crates/compute/zero-tensor", default-features = false }
+zero-vision = { path = "crates/media/zero-vision", default-features = false }
+zero-graphics-ffi = { path = "crates/media/zero-graphics-ffi" }
+zero-image = { path = "crates/media/zero-image" }
+zero-ui-core = { path = "crates/ui/zero-ui-core" }
+zero-ui-render = { path = "crates/ui/zero-ui-render" }

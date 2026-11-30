@@ -5,7 +5,7 @@
 
 [![CI](https://github.com/kzxl/ZeroRust/actions/workflows/ci.yml/badge.svg)](https://github.com/kzxl/ZeroRust/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![no_std](https://img.shields.io/badge/no__std-compatible-success.svg)](crates/zero-core)
+[![no_std](https://img.shields.io/badge/no__std-compatible-success.svg)](crates/industrial/zero-core)
 
 ---
 
@@ -52,41 +52,41 @@ Where **ZeroPlatform (.NET)** governs Desktop HMI, Distributed SCADA, High-Level
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
-| **[`zero-core`](crates/zero-core)** | `#![no_std]` lock-free queues, cacheline-aligned SPSC ring buffer, zero-alloc byte slices, fixed-point math | Bare-metal MCUs (STM32, ESP32), RT-PREEMPT Linux, Windows |
-| **[`zero-bus`](crates/zero-bus)** | Industrial Fieldbus engine: CAN 2.0/FD, CANopen CiA 301 master/slave, CiA 402 drive state machine (PPM, PVM, CSP) | Embedded Controllers, Industrial Gateways, RTOS |
-| **[`zero-ethercat`](crates/zero-ethercat)** | Industrial Real-Time EtherCAT Master: Framing (0x88A4), ESM state machine, CoE mailbox, Distributed Clocks (DC) | Real-time multi-axis servo drives, EtherCAT terminals |
-| **[`zero-motion`](crates/zero-motion)** | Robotics kinematics (6-Axis articulated, SCARA, Cartesian), Inverse Kinematics solvers, 7-phase jerk-limited S-curve motion profile | Robotic arms, CNC machines, multi-axis gantry stages |
-| **[`zero-dynamics`](crates/zero-dynamics)** | Robotics dynamics: $O(N)$ Recursive Newton-Euler (RNEA), Mass matrix $M(q)$, Geometric Jacobian, sensorless collision detection, impedance/admittance | Collaborative robots (Cobots), compliance assembly |
-| **[`zero-plc`](crates/zero-plc)** | Deterministic Soft-PLC runtime: IEC 61131-3 bytecode VM, standard FBs (`TON`, `TOF`, `CTU`, `PID_Compact`), zero-downtime hot-reload | Software PLC replacement, Edge machine controllers |
-| **[`zero-hal`](crates/zero-hal)** | Hardware abstraction layer: Digital I/O debouncing, 4x Quadrature Encoder decoding with Index Z latching, Step/Dir DDA pulse generator | Stepper/Servo drives, Optical Encoders, Endstop sensors |
-| **[`zero-dsp`](crates/zero-dsp)** | Real-time signal processing: Butterworth Low-Pass filter, Moving Average, 1D Kalman sensor fusion, Radix-2 FFT vibration spectrum analysis | Load cells, Pressure sensors, Bearing vibration analysis |
-| **[`zero-modbus`](crates/zero-modbus)** | Industrial Modbus RTU (RS485) & Modbus TCP engine, zero-allocation PDU parsing, CRC16 checksum computation | PLCs, Remote I/O racks, Inverters, Energy meters |
-| **[`zero-dds`](crates/zero-dds)** | Micro-ROS & ROS 2 direct link: zero-alloc OMG CDR serializer, ROS 2 standard messages (`Twist`, `Imu`), Micro-XRCE-DDS client | AMR/AGV mobile robotics, ROS 2 Nav2/MoveIt fleets |
-| **[`zero-tinyai`](crates/zero-tinyai)** | Edge Neuromorphic TinyAI: Int8 quantized forward pass, Conv1D, Anomaly Detection AutoEncoder on vibration FFT | Bearing/spindle predictive maintenance on MCU |
-| **[`zero-ipc`](crates/zero-ipc)** | Ultra-low-latency Shared Memory IPC bridge connecting ZeroRust edge controllers to ZeroPlatform (.NET) host/SCADA | Cross-process IPC, Windows FileMapping, POSIX SHM |
-| **[`zero-vision`](crates/zero-vision)** | Embedded computer vision: Otsu auto-thresholding, Sobel edge filter, Connected Component Labeling (CCL) / Blob Analysis | Industrial sorting, PCB alignment, Edge optical inspection |
-| **[`zero-sys`](crates/zero-sys)** | Sovereign Linux system telemetry (`/proc/stat`, `/proc/meminfo`, `/proc/net/dev`), Systemd service management, POSIX web root permissions | Linux Edge Gateways, Sovereign Web Hosting (ZPanl) |
-| **[`zero-fastcgi`](crates/zero-fastcgi)** | Pure Rust FastCGI v1.0 binary framing & client, zero-alloc name-value encoding, PHP-FPM worker pool configuration generator | PHP application hosting, ZPanl web engine, API gateways |
-| **[`zero-caddy`](crates/zero-caddy)** | Caddy v2 reverse proxy configuration, Caddyfile & JSON route builders (Static/SPA/PHP-FPM), Caddy Admin API (`POST /load`) client | Reverse proxy automation, dynamic SSL routing, ZPanl |
-| **[`zero-vfs`](crates/zero-vfs)** | Virtual file system security jail, path traversal prevention, atomic staging rename protocol, zero-alloc MIME engine | Sovereign Web File Manager, ZPanl storage, secure editors |
-| **[`zero-capture`](crates/zero-capture)** | Cross-platform screen acquisition, 64-byte cacheline-aligned `FrameBufferPool`, SIMD 32x32 tile damage detection | ZConn host, Remote Desktop, Display duplication |
-| **[`zero-codec`](crates/zero-codec)** | High-speed `ZeroTile` compression, SIMD XOR diffing, zero-run RLE, integer YUV444p/YUV420p, dynamic bandwidth governor | Ultra-low latency screen encoding, graphical streaming |
-| **[`zero-input`](crates/zero-input)** | Synthetic input injection, USB HID scancode maps, `SafetyGuard` anti-stuck key state machine, loop-free clipboard | Remote control, teleoperation, gaming input |
-| **[`zero-tunnel`](crates/zero-tunnel)** | Low-latency multiplexed UDP protocol (`ZProto`), RFC 8489 STUN client, NAT classifier, ChaCha20 E2EE, jitter buffer | Peer-to-peer transport, NAT traversal, mesh tunnels |
-| **[`zero-zconn`](crates/zero-zconn)** | Sovereign Remote Desktop host daemon, client engine, quality presets, and ZeroPlatform (.NET C#) C-FFI bindings | ZConn Remote Desktop, Teleoperation, HMI streaming |
-| **[`zero-tensor`](crates/zero-tensor)** | Native compute substrate & microkernel acceleration (AVX2/FMA GEMM, FlashAttention, Quantized GEMV) | Edge LLM inference, high-speed numeric kernels |
-| **[`zero-photo`](crates/zero-photo)** | Computational photography, film simulations, tone curves, and real-time visual RAW filters | Desktop photo workflows, RAW pipelines |
-| **[`zero-d4`](crates/zero-d4)** | Hardware Abstraction Layer (HAL) and DryOS RTOS bindings for Canon DIGIC 4 / 5D Mark II | Embedded camera firmware research |
-| **[`zero-simd`](crates/zero-simd)** | Hardware-intrinsic SIMD microkernels, fast math, activations, and quantization routines (`#![no_std]` capable) | Vectorized math across edge & desktop crates |
-| **[`zero-compute`](crates/zero-compute)** | High-performance compute substrate, cache-aware schedulers, and device runtime | Compute orchestration, parallel execution |
-| **[`zero-compute-ffi`](crates/zero-compute-ffi)** | Universal C-ABI export gateway and native dynamic library generator for ZeroUniverse Compute Substrate | .NET / Python / C native interop |
-| **[`zero-graphics-ffi`](crates/zero-graphics-ffi)** | High-performance SIMD C-ABI Graphics, Vision, SDF, and LTTB downsampling kernels | ZeroGraphics (.NET / WPF) acceleration |
-| **[`zero-gateway`](crates/zero-gateway)** | Ultra-high-throughput, sub-millisecond API Gateway & L7 reverse proxy | Edge routing, high-concurrency HTTP/API ingress |
-| **[`zero-image`](crates/zero-image)** | Pure-Rust multi-format image decoding (36+ formats + RAW preview), EXIF, SIMD histogram/swizzle, thumbnailing, natural sorting, and LRU cache | Desktop image viewers, ZView native engine |
-| **[`zero-image-ffi`](crates/zero-image-ffi)** | Cross-platform C-ABI FFI bridge (`zi_*`) exposing `zero-image` (`zero_image.dll`) | .NET P/Invoke (`ZView`), C/C++ hosts |
-| **[`zero-ui-core`](crates/zero-ui-core)** | Headless retained-arena UI tree, Flexbox/Grid layout (`taffy`), Living Slate design tokens, viewport culling, and reverse hit-testing | Desktop UI layout & headless tests |
-| **[`zero-ui-render`](crates/zero-ui-render)** | `wgpu` instanced SDF rounded-rect renderer, cached `cosmic-text` glyph atlas, and direct BGRA GPU texture uploader | Cross-platform GPU UI rendering |
-| **[`zero-ui`](crates/zero-ui)** | Sovereign cross-platform Rust desktop UI framework (`winit` + `wgpu` SDF + `taffy` + `cosmic-text` + `zero-image`) with 25+ controls and virtual data grids | Native desktop applications, ZView Mini |
+| **[`zero-core`](crates/industrial/zero-core)** | `#![no_std]` lock-free queues, cacheline-aligned SPSC ring buffer, zero-alloc byte slices, fixed-point math | Bare-metal MCUs (STM32, ESP32), RT-PREEMPT Linux, Windows |
+| **[`zero-bus`](crates/industrial/zero-bus)** | Industrial Fieldbus engine: CAN 2.0/FD, CANopen CiA 301 master/slave, CiA 402 drive state machine (PPM, PVM, CSP) | Embedded Controllers, Industrial Gateways, RTOS |
+| **[`zero-ethercat`](crates/industrial/zero-ethercat)** | Industrial Real-Time EtherCAT Master: Framing (0x88A4), ESM state machine, CoE mailbox, Distributed Clocks (DC) | Real-time multi-axis servo drives, EtherCAT terminals |
+| **[`zero-motion`](crates/industrial/zero-motion)** | Robotics kinematics (6-Axis articulated, SCARA, Cartesian), Inverse Kinematics solvers, 7-phase jerk-limited S-curve motion profile | Robotic arms, CNC machines, multi-axis gantry stages |
+| **[`zero-dynamics`](crates/industrial/zero-dynamics)** | Robotics dynamics: $O(N)$ Recursive Newton-Euler (RNEA), Mass matrix $M(q)$, Geometric Jacobian, sensorless collision detection, impedance/admittance | Collaborative robots (Cobots), compliance assembly |
+| **[`zero-plc`](crates/industrial/zero-plc)** | Deterministic Soft-PLC runtime: IEC 61131-3 bytecode VM, standard FBs (`TON`, `TOF`, `CTU`, `PID_Compact`), zero-downtime hot-reload | Software PLC replacement, Edge machine controllers |
+| **[`zero-hal`](crates/industrial/zero-hal)** | Hardware abstraction layer: Digital I/O debouncing, 4x Quadrature Encoder decoding with Index Z latching, Step/Dir DDA pulse generator | Stepper/Servo drives, Optical Encoders, Endstop sensors |
+| **[`zero-dsp`](crates/industrial/zero-dsp)** | Real-time signal processing: Butterworth Low-Pass filter, Moving Average, 1D Kalman sensor fusion, Radix-2 FFT vibration spectrum analysis | Load cells, Pressure sensors, Bearing vibration analysis |
+| **[`zero-modbus`](crates/industrial/zero-modbus)** | Industrial Modbus RTU (RS485) & Modbus TCP engine, zero-allocation PDU parsing, CRC16 checksum computation | PLCs, Remote I/O racks, Inverters, Energy meters |
+| **[`zero-dds`](crates/industrial/zero-dds)** | Micro-ROS & ROS 2 direct link: zero-alloc OMG CDR serializer, ROS 2 standard messages (`Twist`, `Imu`), Micro-XRCE-DDS client | AMR/AGV mobile robotics, ROS 2 Nav2/MoveIt fleets |
+| **[`zero-tinyai`](crates/compute/zero-tinyai)** | Edge Neuromorphic TinyAI: Int8 quantized forward pass, Conv1D, Anomaly Detection AutoEncoder on vibration FFT | Bearing/spindle predictive maintenance on MCU |
+| **[`zero-ipc`](crates/industrial/zero-ipc)** | Ultra-low-latency Shared Memory IPC bridge connecting ZeroRust edge controllers to ZeroPlatform (.NET) host/SCADA | Cross-process IPC, Windows FileMapping, POSIX SHM |
+| **[`zero-vision`](crates/media/zero-vision)** | Embedded computer vision: Otsu auto-thresholding, Sobel edge filter, Connected Component Labeling (CCL) / Blob Analysis | Industrial sorting, PCB alignment, Edge optical inspection |
+| **[`zero-sys`](crates/net/zero-sys)** | Sovereign Linux system telemetry (`/proc/stat`, `/proc/meminfo`, `/proc/net/dev`), Systemd service management, POSIX web root permissions | Linux Edge Gateways, Sovereign Web Hosting (ZPanl) |
+| **[`zero-fastcgi`](crates/net/zero-fastcgi)** | Pure Rust FastCGI v1.0 binary framing & client, zero-alloc name-value encoding, PHP-FPM worker pool configuration generator | PHP application hosting, ZPanl web engine, API gateways |
+| **[`zero-caddy`](crates/net/zero-caddy)** | Caddy v2 reverse proxy configuration, Caddyfile & JSON route builders (Static/SPA/PHP-FPM), Caddy Admin API (`POST /load`) client | Reverse proxy automation, dynamic SSL routing, ZPanl |
+| **[`zero-vfs`](crates/net/zero-vfs)** | Virtual file system security jail, path traversal prevention, atomic staging rename protocol, zero-alloc MIME engine | Sovereign Web File Manager, ZPanl storage, secure editors |
+| **[`zero-capture`](crates/net/zero-capture)** | Cross-platform screen acquisition, 64-byte cacheline-aligned `FrameBufferPool`, SIMD 32x32 tile damage detection | ZConn host, Remote Desktop, Display duplication |
+| **[`zero-codec`](crates/net/zero-codec)** | High-speed `ZeroTile` compression, SIMD XOR diffing, zero-run RLE, integer YUV444p/YUV420p, dynamic bandwidth governor | Ultra-low latency screen encoding, graphical streaming |
+| **[`zero-input`](crates/net/zero-input)** | Synthetic input injection, USB HID scancode maps, `SafetyGuard` anti-stuck key state machine, loop-free clipboard | Remote control, teleoperation, gaming input |
+| **[`zero-tunnel`](crates/net/zero-tunnel)** | Low-latency multiplexed UDP protocol (`ZProto`), RFC 8489 STUN client, NAT classifier, ChaCha20 E2EE, jitter buffer | Peer-to-peer transport, NAT traversal, mesh tunnels |
+| **[`zero-zconn`](crates/net/zero-zconn)** | Sovereign Remote Desktop host daemon, client engine, quality presets, and ZeroPlatform (.NET C#) C-FFI bindings | ZConn Remote Desktop, Teleoperation, HMI streaming |
+| **[`zero-tensor`](crates/compute/zero-tensor)** | Native compute substrate & microkernel acceleration (AVX2/FMA GEMM, FlashAttention, Quantized GEMV) | Edge LLM inference, high-speed numeric kernels |
+| **[`zero-photo`](crates/media/zero-photo)** | Computational photography, film simulations, tone curves, and real-time visual RAW filters | Desktop photo workflows, RAW pipelines |
+| **[`zero-d4`](crates/industrial/zero-d4)** | Hardware Abstraction Layer (HAL) and DryOS RTOS bindings for Canon DIGIC 4 / 5D Mark II | Embedded camera firmware research |
+| **[`zero-simd`](crates/compute/zero-simd)** | Hardware-intrinsic SIMD microkernels, fast math, activations, and quantization routines (`#![no_std]` capable) | Vectorized math across edge & desktop crates |
+| **[`zero-compute`](crates/compute/zero-compute)** | High-performance compute substrate, cache-aware schedulers, and device runtime | Compute orchestration, parallel execution |
+| **[`zero-compute-ffi`](crates/compute/zero-compute-ffi)** | Universal C-ABI export gateway and native dynamic library generator for ZeroUniverse Compute Substrate | .NET / Python / C native interop |
+| **[`zero-graphics-ffi`](crates/media/zero-graphics-ffi)** | High-performance SIMD C-ABI Graphics, Vision, SDF, and LTTB downsampling kernels | ZeroGraphics (.NET / WPF) acceleration |
+| **[`zero-gateway`](crates/net/zero-gateway)** | Ultra-high-throughput, sub-millisecond API Gateway & L7 reverse proxy | Edge routing, high-concurrency HTTP/API ingress |
+| **[`zero-image`](crates/media/zero-image)** | Pure-Rust multi-format image decoding (36+ formats + RAW preview), EXIF, SIMD histogram/swizzle, thumbnailing, natural sorting, and LRU cache | Desktop image viewers, ZView native engine |
+| **[`zero-image-ffi`](crates/media/zero-image-ffi)** | Cross-platform C-ABI FFI bridge (`zi_*`) exposing `zero-image` (`zero_image.dll`) | .NET P/Invoke (`ZView`), C/C++ hosts |
+| **[`zero-ui-core`](crates/ui/zero-ui-core)** | Headless retained-arena UI tree, Flexbox/Grid layout (`taffy`), Living Slate design tokens, viewport culling, and reverse hit-testing | Desktop UI layout & headless tests |
+| **[`zero-ui-render`](crates/ui/zero-ui-render)** | `wgpu` instanced SDF rounded-rect renderer, cached `cosmic-text` glyph atlas, and direct BGRA GPU texture uploader | Cross-platform GPU UI rendering |
+| **[`zero-ui`](crates/ui/zero-ui)** | Sovereign cross-platform Rust desktop UI framework (`winit` + `wgpu` SDF + `taffy` + `cosmic-text` + `zero-image`) with 25+ controls and virtual data grids | Native desktop applications, ZView Mini |
 
 ---
 
@@ -279,7 +279,7 @@ impl DashboardApp {
 
 ## 🧪 Runnable Examples & Benchmarks
 
-All desktop UI examples and benchmarks live inside [`crates/zero-ui/examples`](crates/zero-ui/examples) and [`benchmarks/`](benchmarks):
+All desktop UI examples and benchmarks live inside [`crates/ui/zero-ui/examples`](crates/ui/zero-ui/examples) and [`benchmarks/`](benchmarks):
 
 | Example | Purpose | Run Command | Headless Smoke Test |
 | --- | --- | --- | --- |
@@ -300,7 +300,7 @@ Verified measurements recorded in [`benchmarks/BENCHMARK_RESULTS.md`](benchmarks
 - **10,000-Row Virtual Grid Scroll + Filter**: ZeroUI **6.466 ms avg** (`154.7 FPS`) vs WinForms `VirtualMode` **70.241 ms avg** (`14.2 FPS`) — **10.86x faster**
 - **Cold Startup (median of 5)**: ZeroUI **322.683 ms** (`239.96 MB` WS) vs WinForms **112.491 ms** (`48.11 MB` WS) — GPU swapchain + font DB warmup trade-off
 
-See [`crates/zero-ui/README.md`](crates/zero-ui/README.md) for the complete widget API reference.
+See [`crates/ui/zero-ui/README.md`](crates/ui/zero-ui/README.md) for the complete widget API reference.
 
 ---
 

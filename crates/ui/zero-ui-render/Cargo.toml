@@ -1,0 +1,16 @@
+[package]
+name = "zero-ui-render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "wgpu GPU instanced SDF rounded-rect renderer, cosmic-text glyph atlas, and zero-image direct BGRA texture uploader for ZeroUI Rust"
+
+[dependencies]
+zero-ui-core = { workspace = true }
+zero-image = { workspace = true }
+wgpu = "24"
+bytemuck = { version = "1", features = ["derive"] }
+cosmic-text = "0.13"
+pollster = "0.4"
