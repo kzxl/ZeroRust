@@ -1,4 +1,4 @@
-use zero_ui_core::{box_el, col, row, spacer, text, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{box_el, col, row, spacer, text, A11yRole, ActionId, Color, Element, ZTheme};
 
 pub fn z_divider_v(theme: &ZTheme) -> Element {
     box_el().w(1.0).h(18.0).bg(theme.border_subtle)
@@ -38,6 +38,7 @@ pub fn z_tabs(tabs: &[(&str, ActionId)], active_index: usize, theme: &ZTheme) ->
         .gap(4.0)
         .bg(theme.bg_card)
         .border(1.0, theme.border_subtle)
+        .a11y_role(A11yRole::TabList)
         .items_center();
 
     for (idx, (label, action)) in tabs.iter().enumerate() {
@@ -49,6 +50,9 @@ pub fn z_tabs(tabs: &[(&str, ActionId)], active_index: usize, theme: &ZTheme) ->
                 .justify_between()
                 .items_center()
                 .hover_bg(theme.bg_hover)
+                .a11y_role(A11yRole::Tab)
+                .a11y_label(*label)
+                .a11y_selected(active)
                 .on_click(*action)
                 .child(box_el().h(2.0))
                 .child(
@@ -93,6 +97,9 @@ pub fn z_sidebar_item(
         .hover_bg(theme.bg_hover)
         .border(1.0, border)
         .items_center()
+        .a11y_role(A11yRole::ListItem)
+        .a11y_label(label)
+        .a11y_selected(active)
         .on_click(action)
         .child(
             box_el().w(6.0).h(6.0).rounded(3.0).bg(if active {
@@ -184,7 +191,13 @@ pub fn z_scroll_view(
         .clip()
         .scroll_y(clamped_scroll)
         .child(content);
-    let mut wrap = row().w_full().h(vh).gap(6.0).clip().child(inner_col);
+    let mut wrap = row()
+        .w_full()
+        .h(vh)
+        .gap(6.0)
+        .clip()
+        .a11y_role(A11yRole::ScrollView)
+        .child(inner_col);
     if has_overflow {
         wrap = wrap.child(track);
     }

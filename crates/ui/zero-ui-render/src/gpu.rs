@@ -39,6 +39,220 @@ pub struct RenderTimings {
     pub atlas_uploaded: bool,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GpuInitTimings {
+    pub backend: &'static str,
+    pub instance_ms: f64,
+    pub adapter_ms: f64,
+    pub device_ms: f64,
+    pub surface_ms: f64,
+    pub pipeline_ms: f64,
+    pub total_ms: f64,
+    pub preinit_used: bool,
+    pub cache_hit: bool,
+}
+
+impl Default for GpuInitTimings {
+    fn default() -> Self {
+        Self {
+            backend: "None",
+            instance_ms: 0.0,
+            adapter_ms: 0.0,
+            device_ms: 0.0,
+            surface_ms: 0.0,
+            pipeline_ms: 0.0,
+            total_ms: 0.0,
+            preinit_used: false,
+            cache_hit: false,
+        }
+    }
+}
+
+pub struct GpuPreInit {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline_cache: Option<wgpu::PipelineCache>,
+    pipelines: PipelineBundle,
+    pipeline_format: wgpu::TextureFormat,
+    timings: GpuInitTimings,
+}
+
+fn backend_name(b: wgpu::Backend) -> &'static str {
+    match b {
+        wgpu::Backend::Vulkan => "Vulkan",
+        wgpu::Backend::Dx12 => "Dx12",
+        wgpu::Backend::Metal => "Metal",
+        wgpu::Backend::Gl => "Gl",
+        wgpu::Backend::BrowserWebGpu => "WebGpu",
+        wgpu::Backend::Empty => "Empty",
+    }
+}
+
+fn default_backends() -> wgpu::Backends {
+    if cfg!(target_os = "windows") {
+        // Vulkan-first on Windows preserves lower iGPU RAM (~245 MB), PipelineCache support,
+        // and faster Present latency; `GpuPreInit` falls back to PRIMARY (DX12/WARP) if unavailable.
+        wgpu::Backends::VULKAN
+    } else {
+        wgpu::Backends::PRIMARY
+    }
+}
+
+fn default_instance_flags() -> wgpu::InstanceFlags {
+    if cfg!(debug_assertions) {
+        wgpu::InstanceFlags::debugging()
+    } else {
+        wgpu::InstanceFlags::DISCARD_HAL_LABELS
+    }
+}
+
+fn request_best_adapter(
+    instance: &wgpu::Instance,
+    compatible_surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, String> {
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface,
+        force_fallback_adapter: false,
+    }))
+    .or_else(|| {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface,
+            force_fallback_adapter: true,
+        }))
+    })
+    .ok_or_else(|| "No compatible GPU adapter found (including software fallback)".to_string())
+}
+
+fn open_device_with_cache(
+    adapter: &wgpu::Adapter,
+) -> Result<(wgpu::Device, wgpu::Queue, bool), String> {
+    let supports_cache = adapter.features().contains(wgpu::Features::PIPELINE_CACHE);
+    let required_features = if supports_cache {
+        wgpu::Features::PIPELINE_CACHE
+    } else {
+        wgpu::Features::empty()
+    };
+    let (device, queue) = pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("ZeroUI Device"),
+            required_features,
+            required_limits: wgpu::Limits::default(),
+            memory_hints: wgpu::MemoryHints::Performance,
+        },
+        None,
+    ))
+    .map_err(|e| format!("Failed to request GPU device: {e}"))?;
+    Ok((device, queue, supports_cache))
+}
+
+fn load_or_create_pipeline_cache(
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    supports_cache: bool,
+) -> (Option<wgpu::PipelineCache>, std::path::PathBuf, bool) {
+    let info = adapter.get_info();
+    let cache_path = std::env::temp_dir().join(format!(
+        "zeroui_pipeline_cache_{:04x}_{:04x}.bin",
+        info.vendor, info.device
+    ));
+    if !supports_cache {
+        return (None, cache_path, false);
+    }
+    let cached_bytes = std::fs::read(&cache_path).ok();
+    let cache_hit = cached_bytes.as_ref().is_some_and(|b| !b.is_empty());
+    let desc = wgpu::PipelineCacheDescriptor {
+        label: Some("ZeroUI Pipeline Cache"),
+        data: cached_bytes.as_deref(),
+        fallback: true,
+    };
+    // Safety: `fallback: true` allows wgpu to ignore incompatible blobs safely.
+    let cache = unsafe { device.create_pipeline_cache(&desc) };
+    (Some(cache), cache_path, cache_hit)
+}
+
+fn persist_pipeline_cache(cache: Option<&wgpu::PipelineCache>, cache_path: &std::path::Path) {
+    if let Some(pc) = cache {
+        if let Some(data) = pc.get_data() {
+            if !data.is_empty() {
+                let _ = std::fs::write(cache_path, data);
+            }
+        }
+    }
+}
+
+impl GpuPreInit {
+    /// Warms GPU instance, Vulkan/Primary adapter, device, and cached pipelines off the UI thread.
+    pub fn start() -> Option<Self> {
+        let t_inst = std::time::Instant::now();
+        let mut instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: default_backends(),
+            flags: default_instance_flags(),
+            ..Default::default()
+        });
+        let mut instance_ms = t_inst.elapsed().as_secs_f64() * 1000.0;
+
+        let t_adap = std::time::Instant::now();
+        let adapter = if let Some(hw) = pollster::block_on(instance.request_adapter(
+            &wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                compatible_surface: None,
+                force_fallback_adapter: false,
+            },
+        )) {
+            hw
+        } else {
+            let t_fb_inst = std::time::Instant::now();
+            instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                backends: wgpu::Backends::PRIMARY,
+                flags: default_instance_flags(),
+                ..Default::default()
+            });
+            instance_ms += t_fb_inst.elapsed().as_secs_f64() * 1000.0;
+            request_best_adapter(&instance, None).ok()?
+        };
+        let adapter_ms = t_adap.elapsed().as_secs_f64() * 1000.0;
+        let backend = backend_name(adapter.get_info().backend);
+
+        let t_dev = std::time::Instant::now();
+        let (device, queue, supports_cache) = open_device_with_cache(&adapter).ok()?;
+        let device_ms = t_dev.elapsed().as_secs_f64() * 1000.0;
+
+        let t_pipe = std::time::Instant::now();
+        let (pipeline_cache, cache_path, cache_hit) =
+            load_or_create_pipeline_cache(&adapter, &device, supports_cache);
+        let pipeline_format = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let pipelines =
+            create_pipelines_with_cache(&device, pipeline_format, pipeline_cache.as_ref());
+        persist_pipeline_cache(pipeline_cache.as_ref(), &cache_path);
+        let pipeline_ms = t_pipe.elapsed().as_secs_f64() * 1000.0;
+
+        Some(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            pipeline_cache,
+            pipelines,
+            pipeline_format,
+            timings: GpuInitTimings {
+                backend,
+                instance_ms,
+                adapter_ms,
+                device_ms,
+                surface_ms: 0.0,
+                pipeline_ms,
+                total_ms: instance_ms + adapter_ms + device_ms + pipeline_ms,
+                preinit_used: true,
+                cache_hit,
+            },
+        })
+    }
+}
+
 pub struct PipelineBundle {
     pub globals_bgl: wgpu::BindGroupLayout,
     pub tex_bind_group_layout: wgpu::BindGroupLayout,
@@ -217,6 +431,7 @@ pub struct GpuRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    init_timings: GpuInitTimings,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
     quad_pipeline: wgpu::RenderPipeline,
@@ -269,6 +484,42 @@ fn upload_instances<T: Pod>(
     true
 }
 
+fn build_surface_config(
+    caps: &wgpu::SurfaceCapabilities,
+    width: u32,
+    height: u32,
+    vsync: bool,
+) -> (wgpu::TextureFormat, wgpu::SurfaceConfiguration) {
+    let format = caps
+        .formats
+        .iter()
+        .copied()
+        .find(|f| f.is_srgb())
+        .unwrap_or(caps.formats[0]);
+
+    let present_mode = if vsync {
+        wgpu::PresentMode::AutoVsync
+    } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+        wgpu::PresentMode::Immediate
+    } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else {
+        wgpu::PresentMode::AutoNoVsync
+    };
+
+    let config = wgpu::SurfaceConfiguration {
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        format,
+        width: width.max(1),
+        height: height.max(1),
+        present_mode,
+        alpha_mode: caps.alpha_modes[0],
+        view_formats: vec![],
+        desired_maximum_frame_latency: if vsync { 2 } else { 3 },
+    };
+    (format, config)
+}
+
 impl GpuRenderer {
     pub fn new(
         target: impl Into<wgpu::SurfaceTarget<'static>>,
@@ -284,102 +535,111 @@ impl GpuRenderer {
         height: u32,
         vsync: bool,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::PRIMARY,
-            ..Default::default()
-        });
-        let surface = instance
-            .create_surface(target)
-            .map_err(|e| format!("Failed to create wgpu surface: {e}"))?;
+        Self::from_preinit(None, target, width, height, vsync)
+    }
 
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .or_else(|| {
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: true,
-            }))
-        })
-        .ok_or_else(|| "No compatible GPU adapter found (including software fallback)".to_string())?;
+    pub fn from_preinit(
+        preinit: Option<GpuPreInit>,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        width: u32,
+        height: u32,
+        vsync: bool,
+    ) -> Result<Self, String> {
+        let t_total = std::time::Instant::now();
+        let target = target.into();
 
-        let supports_cache = adapter.features().contains(wgpu::Features::PIPELINE_CACHE);
-        let required_features = if supports_cache {
-            wgpu::Features::PIPELINE_CACHE
-        } else {
-            wgpu::Features::empty()
-        };
-
-        let (device, queue) = pollster::block_on(adapter.request_device(
-            &wgpu::DeviceDescriptor {
-                label: Some("ZeroUI Device"),
-                required_features,
-                required_limits: wgpu::Limits::default(),
-                memory_hints: wgpu::MemoryHints::Performance,
-            },
-            None,
-        ))
-        .map_err(|e| format!("Failed to request GPU device: {e}"))?;
-
-        let caps = surface.get_capabilities(&adapter);
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| f.is_srgb())
-            .unwrap_or(caps.formats[0]);
-
-        let present_mode = if vsync {
-            wgpu::PresentMode::AutoVsync
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
-            wgpu::PresentMode::Immediate
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
-            wgpu::PresentMode::Mailbox
-        } else {
-            wgpu::PresentMode::AutoNoVsync
-        };
-
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: width.max(1),
-            height: height.max(1),
-            present_mode,
-            alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
-            desired_maximum_frame_latency: if vsync { 2 } else { 3 },
-        };
-        surface.configure(&device, &config);
-
-        let info = adapter.get_info();
-        let cache_path = std::env::temp_dir().join(format!(
-            "zeroui_pipeline_cache_{:04x}_{:04x}.bin",
-            info.vendor, info.device
-        ));
-        let pipeline_cache = if supports_cache {
-            let cached_bytes = std::fs::read(&cache_path).ok();
-            let desc = wgpu::PipelineCacheDescriptor {
-                label: Some("ZeroUI Pipeline Cache"),
-                data: cached_bytes.as_deref(),
-                fallback: true,
-            };
-            // Safety: `fallback: true` allows wgpu to ignore incompatible blobs safely.
-            Some(unsafe { device.create_pipeline_cache(&desc) })
-        } else {
-            None
-        };
-
-        let pipelines = create_pipelines_with_cache(&device, format, pipeline_cache.as_ref());
-        if let Some(ref pc) = pipeline_cache {
-            if let Some(data) = pc.get_data() {
-                if !data.is_empty() {
-                    let _ = std::fs::write(&cache_path, data);
+        let (surface, adapter, device, queue, pipelines, config, mut timings) =
+            if let Some(p) = preinit {
+                let t_surf = std::time::Instant::now();
+                let surface = p
+                    .instance
+                    .create_surface(target)
+                    .map_err(|e| format!("Failed to create wgpu surface: {e}"))?;
+                let caps = surface.get_capabilities(&p.adapter);
+                if caps.formats.is_empty() {
+                    return Err("Pre-initialized GPU adapter is incompatible with window surface"
+                        .to_string());
                 }
-            }
-        }
+                let (format, config) = build_surface_config(&caps, width, height, vsync);
+                surface.configure(&p.device, &config);
+                let surface_ms = t_surf.elapsed().as_secs_f64() * 1000.0;
+
+                let mut timings = p.timings;
+                timings.surface_ms = surface_ms;
+                let pipelines = if format == p.pipeline_format {
+                    p.pipelines
+                } else {
+                    let t_pipe = std::time::Instant::now();
+                    let rebuilt = create_pipelines_with_cache(
+                        &p.device,
+                        format,
+                        p.pipeline_cache.as_ref(),
+                    );
+                    timings.pipeline_ms += t_pipe.elapsed().as_secs_f64() * 1000.0;
+                    rebuilt
+                };
+                (
+                    surface,
+                    p.adapter,
+                    p.device,
+                    p.queue,
+                    pipelines,
+                    config,
+                    timings,
+                )
+            } else {
+                let t_inst = std::time::Instant::now();
+                let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+                    backends: wgpu::Backends::PRIMARY,
+                    flags: default_instance_flags(),
+                    ..Default::default()
+                });
+                let instance_ms = t_inst.elapsed().as_secs_f64() * 1000.0;
+
+                let t_surf = std::time::Instant::now();
+                let surface = instance
+                    .create_surface(target)
+                    .map_err(|e| format!("Failed to create wgpu surface: {e}"))?;
+                let surface_create_ms = t_surf.elapsed().as_secs_f64() * 1000.0;
+
+                let t_adap = std::time::Instant::now();
+                let adapter = request_best_adapter(&instance, Some(&surface))?;
+                let adapter_ms = t_adap.elapsed().as_secs_f64() * 1000.0;
+                let backend = backend_name(adapter.get_info().backend);
+
+                let t_dev = std::time::Instant::now();
+                let (device, queue, supports_cache) = open_device_with_cache(&adapter)?;
+                let device_ms = t_dev.elapsed().as_secs_f64() * 1000.0;
+
+                let t_cfg = std::time::Instant::now();
+                let caps = surface.get_capabilities(&adapter);
+                let (format, config) = build_surface_config(&caps, width, height, vsync);
+                surface.configure(&device, &config);
+                let surface_ms = surface_create_ms + t_cfg.elapsed().as_secs_f64() * 1000.0;
+
+                let t_pipe = std::time::Instant::now();
+                let (pipeline_cache, cache_path, cache_hit) =
+                    load_or_create_pipeline_cache(&adapter, &device, supports_cache);
+                let pipelines =
+                    create_pipelines_with_cache(&device, format, pipeline_cache.as_ref());
+                persist_pipeline_cache(pipeline_cache.as_ref(), &cache_path);
+                let pipeline_ms = t_pipe.elapsed().as_secs_f64() * 1000.0;
+
+                let timings = GpuInitTimings {
+                    backend,
+                    instance_ms,
+                    adapter_ms,
+                    device_ms,
+                    surface_ms,
+                    pipeline_ms,
+                    total_ms: 0.0,
+                    preinit_used: false,
+                    cache_hit,
+                };
+                (surface, adapter, device, queue, pipelines, config, timings)
+            };
+
+        let _ = adapter;
         let globals_bgl = pipelines.globals_bgl;
         let tex_bind_group_layout = pipelines.tex_bind_group_layout;
         let quad_pipeline = pipelines.quad_pipeline;
@@ -442,11 +702,14 @@ impl GpuRenderer {
             ],
         });
 
+        timings.total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+
         Ok(Self {
             surface,
             device,
             queue,
             config,
+            init_timings: timings,
             globals_buffer,
             globals_bind_group,
             quad_pipeline,
@@ -467,6 +730,10 @@ impl GpuRenderer {
             images: HashMap::new(),
             next_image_id: 1,
         })
+    }
+
+    pub fn init_timings(&self) -> GpuInitTimings {
+        self.init_timings
     }
 
     pub fn present_mode_name(&self) -> &'static str {

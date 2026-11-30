@@ -1,7 +1,7 @@
 pub mod gpu;
 pub mod text;
 
-pub use gpu::{GpuRenderer, RenderTimings};
+pub use gpu::{GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings};
 pub use text::{DirtyAtlasSlice, TextEngine};
 
 #[cfg(test)]

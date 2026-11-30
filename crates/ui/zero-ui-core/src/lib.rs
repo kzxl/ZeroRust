@@ -1,9 +1,11 @@
+pub mod a11y;
 pub mod draw;
 pub mod element;
 pub mod style;
 pub mod theme;
 pub mod tree;
 
+pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
     box_el, col, image_el, reuse_memo, row, spacer, text, ActionId, Element, ElementKind, ImageFit,
@@ -205,5 +207,75 @@ mod tests {
         assert_eq!(st3.reused_nodes, 5);
         tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 60.0), None, false, &mut dl);
         assert_eq!(dl.texts[0].text, "Static v101");
+    }
+
+    #[test]
+    fn a11y_snapshot_prunes_wrappers_and_extracts_roles_and_focus() {
+        let root = col()
+            .w(400.0)
+            .h(200.0)
+            .child(
+                box_el()
+                    .w(120.0)
+                    .h(32.0)
+                    .on_click(10)
+                    .child(text("Save Order")),
+            )
+            .child(
+                box_el()
+                    .w(200.0)
+                    .h(30.0)
+                    .a11y_role(A11yRole::TextInput)
+                    .a11y_label("Search SKU")
+                    .a11y_value("Servo-01")
+                    .a11y_focused(true)
+                    .on_click(11),
+            )
+            .child(
+                row()
+                    .w(150.0)
+                    .h(26.0)
+                    .a11y_role(A11yRole::CheckBox)
+                    .a11y_label("Auto Cache")
+                    .a11y_toggled(true)
+                    .on_click(12),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 400.0, 200.0, &mut measurer);
+
+        let snap = tree.build_a11y_snapshot("ZeroUI Test");
+        assert_eq!(snap.root_id, 0);
+        let win = snap.nodes.iter().find(|n| n.id == 0).unwrap();
+        assert_eq!(win.role, A11yRole::Window);
+        assert_eq!(win.label.as_deref(), Some("ZeroUI Test"));
+        // Wrapper col() is pruned: window children directly list Button, TextInput, CheckBox.
+        assert_eq!(win.children.len(), 3);
+
+        let btn = snap
+            .nodes
+            .iter()
+            .find(|n| n.role == A11yRole::Button)
+            .unwrap();
+        assert_eq!(btn.label.as_deref(), Some("Save Order"));
+        assert_eq!(btn.action, Some(10));
+        assert!(btn.bounds.w >= 120.0);
+
+        let input = snap
+            .nodes
+            .iter()
+            .find(|n| n.role == A11yRole::TextInput)
+            .unwrap();
+        assert_eq!(input.value.as_deref(), Some("Servo-01"));
+        assert_eq!(snap.focus_id, input.id);
+
+        let chk = snap
+            .nodes
+            .iter()
+            .find(|n| n.role == A11yRole::CheckBox)
+            .unwrap();
+        assert_eq!(chk.toggled, Some(true));
+        assert_eq!(chk.action, Some(12));
     }
 }

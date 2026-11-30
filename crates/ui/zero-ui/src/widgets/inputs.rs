@@ -1,7 +1,7 @@
 use crate::app::{AppEvent, KeyModifiers};
 use crate::clipboard;
 use winit::keyboard::KeyCode;
-use zero_ui_core::{box_el, col, row, spacer, text, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{box_el, col, row, spacer, text, A11yRole, ActionId, Color, Element, ZTheme};
 
 /// Stateful UTF-8 single-line text input with caret navigation, Shift selection, Ctrl+A/C/X/V, and IME preedit.
 #[derive(Debug, Clone, Default)]
@@ -228,6 +228,10 @@ pub fn z_text_input_state(
         .hover_bg(theme.bg_hover)
         .border(1.0, border)
         .items_center()
+        .a11y_role(A11yRole::TextInput)
+        .a11y_label(placeholder)
+        .a11y_value(state.value.clone())
+        .a11y_focused(state.focused)
         .on_click(action)
         .clip()
         .child(text(display).font_size(12.5).color(fg));
@@ -278,6 +282,10 @@ pub fn z_text_input(
         .hover_bg(theme.bg_hover)
         .border(1.0, border)
         .items_center()
+        .a11y_role(A11yRole::TextInput)
+        .a11y_label(placeholder)
+        .a11y_value(value)
+        .a11y_focused(focused)
         .on_click(action)
         .clip()
         .child(text(display).font_size(12.5).color(fg))
@@ -298,6 +306,9 @@ pub fn z_checkbox(label: &str, checked: bool, action: ActionId, theme: &ZTheme) 
         .rounded(5.0)
         .hover_bg(theme.bg_hover)
         .items_center()
+        .a11y_role(A11yRole::CheckBox)
+        .a11y_label(label)
+        .a11y_toggled(checked)
         .on_click(action)
         .child(
             box_el()
@@ -347,6 +358,9 @@ pub fn z_switch(label: &str, checked: bool, action: ActionId, theme: &ZTheme) ->
         .rounded(5.0)
         .hover_bg(theme.bg_hover)
         .items_center()
+        .a11y_role(A11yRole::Switch)
+        .a11y_label(label)
+        .a11y_toggled(checked)
         .on_click(action)
         .child(track)
         .child(text(label).font_size(12.5).color(theme.text_primary))
@@ -385,6 +399,9 @@ pub fn z_radio_group(
                 .rounded(5.0)
                 .hover_bg(theme.bg_hover)
                 .items_center()
+                .a11y_role(A11yRole::RadioButton)
+                .a11y_label(*label)
+                .a11y_selected(selected)
                 .on_click(*action)
                 .child(ring)
                 .child(text(*label).font_size(12.5).color(theme.text_primary)),
@@ -409,6 +426,9 @@ pub fn z_slider(
 
     col()
         .gap(5.0)
+        .a11y_role(A11yRole::Slider)
+        .a11y_label(label)
+        .a11y_numeric(value as f64)
         .child(
             row()
                 .w_full()
@@ -497,6 +517,9 @@ pub fn z_select(
             )
             .justify_between()
             .items_center()
+            .a11y_role(A11yRole::ComboBox)
+            .a11y_label(if label.is_empty() { current } else { label })
+            .a11y_value(current)
             .on_click(toggle_action)
             .child(text(current).font_size(12.5).color(theme.text_primary))
             .child(
@@ -530,6 +553,9 @@ pub fn z_select(
                     })
                     .hover_bg(theme.bg_hover)
                     .items_center()
+                    .a11y_role(A11yRole::ListItem)
+                    .a11y_label(*opt)
+                    .a11y_selected(selected)
                     .on_click(*action)
                     .child(
                         text(*opt)

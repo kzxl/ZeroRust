@@ -1,3 +1,4 @@
+pub mod a11y;
 pub mod app;
 pub mod clipboard;
 pub mod widgets;
@@ -16,7 +17,7 @@ pub use widgets::{
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
-pub use zero_ui_render::{GpuRenderer, RenderTimings, TextEngine};
+pub use zero_ui_render::{GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
 
 #[cfg(test)]
 mod tests {
@@ -216,5 +217,60 @@ mod tests {
         assert!(input.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), KeyModifiers::default()));
         assert_eq!(input.value, "");
         assert_eq!(input.cursor, 0);
+    }
+
+    #[test]
+    fn accesskit_tree_update_maps_widgets_actions_and_dpi_bounds() {
+        let theme = ZTheme::clean_light();
+        let mut search = TextInputState::default();
+        search.insert_str("EtherCAT");
+        search.set_focused(true);
+
+        let root = col()
+            .w(500.0)
+            .h(240.0)
+            .p(12.0)
+            .gap(8.0)
+            .child(z_tabs(&[("Overview", 1), ("Grid", 2)], 0, &theme))
+            .child(z_text_input_state(&search, "Filter SKU", 10, &theme))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(z_button_primary("Apply", 20, &theme))
+                    .child(z_switch("Live", true, 21, &theme)),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 500.0, 240.0, &mut measurer);
+
+        let snap = tree.build_a11y_snapshot("ZeroUI AccessKit Proof");
+        let mut action_map = std::collections::HashMap::new();
+        let update = a11y::snapshot_to_tree_update(&snap, 1.5, &mut action_map);
+
+        assert_eq!(update.tree.as_ref().unwrap().root, accesskit::NodeId(0));
+        assert_ne!(update.focus, accesskit::NodeId(0));
+        assert!(action_map.values().any(|&a| a == 20));
+        assert!(action_map.values().any(|&a| a == 21));
+
+        let (_, btn_node) = update
+            .nodes
+            .iter()
+            .find(|(nid, n)| n.role() == accesskit::Role::Button && action_map.get(nid) == Some(&20))
+            .expect("Apply button mapped in TreeUpdate");
+        assert_eq!(btn_node.label(), Some("Apply"));
+        // Bounds must be scaled by 1.5x DPI factor (`z_button_primary` height = 28 -> 42 physical px).
+        let b = btn_node.bounds().unwrap();
+        assert!(((b.y1 - b.y0) - 42.0).abs() < 0.1);
+        assert!(btn_node.supports_action(accesskit::Action::Click));
+
+        let (input_id, input_node) = update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == accesskit::Role::TextInput)
+            .expect("TextInput mapped in TreeUpdate");
+        assert_eq!(update.focus, *input_id);
+        assert_eq!(input_node.value(), Some("EtherCAT"));
+        assert!(input_node.supports_action(accesskit::Action::SetValue));
     }
 }

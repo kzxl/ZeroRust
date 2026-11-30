@@ -1,4 +1,4 @@
-use zero_ui_core::{box_el, row, text, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{box_el, row, text, A11yRole, ActionId, Color, Element, ZTheme};
 
 fn darken(c: Color, factor: f32) -> Color {
     Color {
@@ -18,6 +18,8 @@ pub fn z_button_primary(label: &str, action: ActionId, theme: &ZTheme) -> Elemen
         .hover_bg(darken(theme.primary_accent, 0.88))
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(label)
         .on_click(action)
         .child(
             text(label)
@@ -37,6 +39,8 @@ pub fn z_button_secondary(label: &str, action: ActionId, theme: &ZTheme) -> Elem
         .border(1.0, theme.border_default)
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(label)
         .on_click(action)
         .child(text(label).font_size(12.0).bold().color(theme.text_primary))
 }
@@ -50,6 +54,8 @@ pub fn z_button_danger(label: &str, action: ActionId, theme: &ZTheme) -> Element
         .hover_bg(darken(theme.danger, 0.86))
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(label)
         .on_click(action)
         .child(
             text(label)
@@ -69,6 +75,8 @@ pub fn z_button_ghost(label: &str, action: ActionId, theme: &ZTheme) -> Element 
         .border(1.0, Color::TRANSPARENT)
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(label)
         .on_click(action)
         .child(text(label).font_size(12.0).color(theme.text_primary))
 }
@@ -88,6 +96,9 @@ pub fn z_toggle_button(label: &str, active: bool, action: ActionId, theme: &ZThe
         .border(1.0, border)
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(label)
+        .a11y_toggled(active)
         .on_click(action)
         .child(text(label).font_size(12.0).bold().color(fg))
 }
@@ -107,6 +118,9 @@ pub fn z_icon_button(symbol: &str, active: bool, action: ActionId, theme: &ZThem
         .border(1.0, border)
         .items_center()
         .justify_center()
+        .a11y_role(A11yRole::Button)
+        .a11y_label(symbol)
+        .a11y_toggled(active)
         .on_click(action)
         .child(text(symbol).font_size(13.0).bold().mono().color(fg))
 }
@@ -122,6 +136,7 @@ pub fn z_segmented_control(
         .rounded(6.0)
         .bg(theme.bg_input)
         .border(1.0, theme.border_subtle)
+        .a11y_role(A11yRole::TabList)
         .items_center();
 
     for (idx, (label, action)) in items.iter().enumerate() {
@@ -146,6 +161,9 @@ pub fn z_segmented_control(
                 .border(1.0, border)
                 .items_center()
                 .justify_center()
+                .a11y_role(A11yRole::Tab)
+                .a11y_label(*label)
+                .a11y_selected(active)
                 .on_click(*action)
                 .child(
                     text(*label)

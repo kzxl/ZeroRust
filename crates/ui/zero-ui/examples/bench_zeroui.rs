@@ -230,12 +230,21 @@ impl BenchApp {
             let sp = &ctx.startup_profile;
             let prof_json = if self.frame_wall_ms.is_empty() {
                 let fp = &ctx.last_frame_profile;
+                let gd = &sp.gpu_init_detail;
                 format!(
-                    "{{\"profile_mode\":\"{}\",\"font_init_ms\":{:.3},\"window_create_ms\":{:.3},\"gpu_init_ms\":{:.3},\"first_view_ms\":{:.3},\"first_layout_ms\":{:.3},\"first_collect_ms\":{:.3},\"first_acquire_ms\":{:.3},\"first_quad_ms\":{:.3},\"first_text_ms\":{:.3},\"first_atlas_ms\":{:.3},\"first_submit_ms\":{:.3},\"first_present_ms\":{:.3}}}",
+                    "{{\"profile_mode\":\"{}\",\"font_init_ms\":{:.3},\"window_create_ms\":{:.3},\"gpu_init_ms\":{:.3},\"gpu_backend\":\"{}\",\"gpu_instance_ms\":{:.3},\"gpu_adapter_ms\":{:.3},\"gpu_device_ms\":{:.3},\"gpu_surface_ms\":{:.3},\"gpu_pipeline_ms\":{:.3},\"gpu_preinit\":{},\"gpu_cache_hit\":{},\"first_view_ms\":{:.3},\"first_layout_ms\":{:.3},\"first_collect_ms\":{:.3},\"first_acquire_ms\":{:.3},\"first_quad_ms\":{:.3},\"first_text_ms\":{:.3},\"first_atlas_ms\":{:.3},\"first_submit_ms\":{:.3},\"first_present_ms\":{:.3}}}",
                     self.mode.as_str(),
                     sp.font_init_ms,
                     sp.window_create_ms,
                     sp.gpu_init_ms,
+                    gd.backend,
+                    gd.instance_ms,
+                    gd.adapter_ms,
+                    gd.device_ms,
+                    gd.surface_ms,
+                    gd.pipeline_ms,
+                    gd.preinit_used,
+                    gd.cache_hit,
                     fp.view_ms,
                     fp.layout_ms,
                     fp.collect_ms,

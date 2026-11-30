@@ -1,3 +1,4 @@
+use crate::a11y::{A11yProps, A11yRole};
 use crate::draw::ImageHandle;
 use crate::style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
 use crate::theme::Color;
@@ -34,6 +35,7 @@ pub struct Element {
     pub on_click: Option<ActionId>,
     pub tag: Option<&'static str>,
     pub memo_key: Option<u64>,
+    pub a11y: Option<Box<A11yProps>>,
 }
 
 impl Element {
@@ -46,6 +48,7 @@ impl Element {
             on_click: None,
             tag: None,
             memo_key: None,
+            a11y: None,
         }
     }
 
@@ -259,6 +262,46 @@ impl Element {
 
     pub fn memo(mut self, key: u64) -> Self {
         self.memo_key = Some(key);
+        self
+    }
+
+    #[inline]
+    fn a11y_mut(&mut self) -> &mut A11yProps {
+        self.a11y.get_or_insert_with(|| Box::new(A11yProps::default()))
+    }
+
+    pub fn a11y_role(mut self, role: A11yRole) -> Self {
+        self.a11y_mut().role = Some(role);
+        self
+    }
+
+    pub fn a11y_label(mut self, label: impl Into<String>) -> Self {
+        self.a11y_mut().label = Some(label.into());
+        self
+    }
+
+    pub fn a11y_value(mut self, value: impl Into<String>) -> Self {
+        self.a11y_mut().value = Some(value.into());
+        self
+    }
+
+    pub fn a11y_toggled(mut self, checked: bool) -> Self {
+        self.a11y_mut().toggled = Some(checked);
+        self
+    }
+
+    pub fn a11y_selected(mut self, selected: bool) -> Self {
+        self.a11y_mut().selected = Some(selected);
+        self
+    }
+
+    pub fn a11y_focused(mut self, focused: bool) -> Self {
+        self.a11y_mut().focused = focused;
+        self
+    }
+
+    pub fn a11y_numeric(mut self, value: f64) -> Self {
+        self.a11y_mut().numeric_value = Some(value);
         self
     }
 }

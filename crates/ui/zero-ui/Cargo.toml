@@ -13,3 +13,5 @@ zero-ui-render = { workspace = true }
 zero-image = { workspace = true }
 winit = "0.30"
 rfd = "0.15"
+accesskit = "0.25"
+accesskit_winit = { version = "0.34", default-features = false, features = ["rwh_06"] }

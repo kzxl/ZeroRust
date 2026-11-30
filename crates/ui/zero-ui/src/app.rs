@@ -1,22 +1,26 @@
+use crate::a11y::snapshot_to_tree_update;
+use accesskit::{Action, ActionData, NodeId as A11yNodeId};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 use zero_image::PixelBuffer;
 use zero_ui_core::{
     ActionId, DrawList, Element, ImageHandle, Rect, TextMeasurer, UiTree, ZTheme,
 };
-use zero_ui_render::{GpuRenderer, RenderTimings, TextEngine};
+use zero_ui_render::{GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StartupProfile {
     pub font_init_ms: f64,
     pub window_create_ms: f64,
     pub gpu_init_ms: f64,
+    pub gpu_init_detail: GpuInitTimings,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -150,6 +154,16 @@ pub trait ZApplication {
     fn view(&self, ctx: &UiContext) -> Element;
 }
 
+enum UserEvent {
+    AccessKit(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::AccessKit(event)
+    }
+}
+
 struct RunnerState<A: ZApplication> {
     title: String,
     init_width: u32,
@@ -159,8 +173,15 @@ struct RunnerState<A: ZApplication> {
     ctx: UiContext,
     window: Option<Arc<Window>>,
     gpu: Option<GpuRenderer>,
+    gpu_preinit: Option<std::thread::JoinHandle<Option<GpuPreInit>>>,
     text_engine: Option<TextEngine>,
     font_loader: Option<std::thread::JoinHandle<TextEngine>>,
+    event_proxy: EventLoopProxy<UserEvent>,
+    accesskit: Option<accesskit_winit::Adapter>,
+    a11y_active: bool,
+    a11y_dirty: bool,
+    last_a11y_publish: Option<Instant>,
+    a11y_action_map: HashMap<A11yNodeId, ActionId>,
     tree: UiTree,
     draw_list: DrawList,
     cursor_pos: (f32, f32),
@@ -173,6 +194,25 @@ struct RunnerState<A: ZApplication> {
 }
 
 impl<A: ZApplication> RunnerState<A> {
+    fn publish_a11y_tree(&mut self) {
+        if !self.a11y_active {
+            return;
+        }
+        let Some(ref mut a11y) = self.accesskit else {
+            return;
+        };
+        let scale = self.window.as_ref().map(|w| w.scale_factor()).unwrap_or(1.0);
+        let tree = &self.tree;
+        let title = &self.title;
+        let action_map = &mut self.a11y_action_map;
+        a11y.update_if_active(|| {
+            let snap = tree.build_a11y_snapshot(title);
+            snapshot_to_tree_update(&snap, scale, action_map)
+        });
+        self.a11y_dirty = false;
+        self.last_a11y_publish = Some(Instant::now());
+    }
+
     fn ensure_text_engine(&mut self) -> &mut TextEngine {
         if self.text_engine.is_none() {
             if let Some(handle) = self.font_loader.take() {
@@ -207,13 +247,15 @@ impl<A: ZApplication> RunnerState<A> {
     }
 }
 
-impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
+impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
         }
+        // Keep window hidden until AccessKit adapter attaches (required by `accesskit_winit`).
         let attrs = Window::default_attributes()
             .with_title(&self.title)
+            .with_visible(false)
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.init_width,
                 self.init_height,
@@ -224,13 +266,29 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
             Ok(win) => {
                 self.ctx.startup_profile.window_create_ms = t_win.elapsed().as_secs_f64() * 1000.0;
                 let win = Arc::new(win);
+                self.accesskit = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+                    event_loop,
+                    &win,
+                    self.event_proxy.clone(),
+                ));
+
                 let phys = win.inner_size();
                 let t_gpu = Instant::now();
-                match GpuRenderer::new_with_vsync(win.clone(), phys.width, phys.height, self.vsync)
-                {
+                let preinit = self
+                    .gpu_preinit
+                    .take()
+                    .and_then(|h| h.join().ok().flatten());
+                match GpuRenderer::from_preinit(
+                    preinit,
+                    win.clone(),
+                    phys.width,
+                    phys.height,
+                    self.vsync,
+                ) {
                     Ok(gpu) => {
                         self.ctx.startup_profile.gpu_init_ms =
                             t_gpu.elapsed().as_secs_f64() * 1000.0;
+                        self.ctx.startup_profile.gpu_init_detail = gpu.init_timings();
                         self.ctx.present_mode = gpu.present_mode_name();
                         self.gpu = Some(gpu);
                     }
@@ -238,6 +296,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 }
                 let _ = self.ensure_text_engine();
                 win.set_ime_allowed(true);
+                win.set_visible(true);
                 win.focus_window();
                 self.window = Some(win);
                 self.app.on_init(&mut self.ctx);
@@ -249,12 +308,58 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
         }
     }
 
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        let UserEvent::AccessKit(ak) = event;
+        match ak.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                self.a11y_active = true;
+                self.a11y_dirty = true;
+                if self.tree.node_count() > 0 {
+                    self.publish_a11y_tree();
+                } else {
+                    self.request_redraw();
+                }
+            }
+            accesskit_winit::WindowEvent::ActionRequested(req) => {
+                if let Some(&action_id) = self.a11y_action_map.get(&req.target_node) {
+                    match req.action {
+                        Action::Click | Action::Focus => {
+                            self.app.update(AppEvent::Click(action_id), &mut self.ctx);
+                        }
+                        Action::SetValue => {
+                            self.app.update(AppEvent::Click(action_id), &mut self.ctx);
+                            if let Some(ActionData::Value(val)) = req.data {
+                                self.app.update(
+                                    AppEvent::ImeCommit(val.into_string()),
+                                    &mut self.ctx,
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                    self.flush_gpu_resources();
+                    self.layout_dirty = true;
+                    self.a11y_dirty = true;
+                    self.request_redraw();
+                }
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                self.a11y_active = false;
+                self.a11y_dirty = false;
+                self.a11y_action_map.clear();
+            }
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let (Some(ref win), Some(ref mut a11y)) = (&self.window, &mut self.accesskit) {
+            a11y.process_event(win, &event);
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -262,6 +367,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     gpu.resize(size.width, size.height);
                 }
                 self.layout_dirty = true;
+                self.a11y_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -301,6 +407,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                                 self.app.update(AppEvent::Click(action), &mut self.ctx);
                                 self.flush_gpu_resources();
                                 self.layout_dirty = true;
+                                self.a11y_dirty = true;
                                 self.request_redraw();
                             } else {
                                 self.dragging = true;
@@ -327,6 +434,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     &mut self.ctx,
                 );
                 self.layout_dirty = true;
+                self.a11y_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::DroppedFile(path) => {
@@ -334,6 +442,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     .update(AppEvent::DroppedFile(path), &mut self.ctx);
                 self.flush_gpu_resources();
                 self.layout_dirty = true;
+                self.a11y_dirty = true;
                 self.request_redraw();
             }
             WindowEvent::ModifiersChanged(mods) => {
@@ -350,11 +459,13 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     self.app
                         .update(AppEvent::ImePreedit { text, cursor }, &mut self.ctx);
                     self.layout_dirty = true;
+                    self.a11y_dirty = true;
                     self.request_redraw();
                 }
                 Ime::Commit(text) => {
                     self.app.update(AppEvent::ImeCommit(text), &mut self.ctx);
                     self.layout_dirty = true;
+                    self.a11y_dirty = true;
                     self.request_redraw();
                 }
                 Ime::Enabled | Ime::Disabled => {}
@@ -381,6 +492,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                             }
                             self.flush_gpu_resources();
                             self.layout_dirty = true;
+                            self.a11y_dirty = true;
                         }
                         self.request_redraw();
                     }
@@ -410,7 +522,9 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
 
                 let mut view_ms = 0.0;
                 let mut layout_ms = 0.0;
-                if self.layout_dirty || self.ctx.continuous_redraw || self.tree.node_count() == 0 {
+                let rebuilt =
+                    self.layout_dirty || self.ctx.continuous_redraw || self.tree.node_count() == 0;
+                if rebuilt {
                     let t_view = Instant::now();
                     let root = self.app.view(&self.ctx);
                     view_ms = t_view.elapsed().as_secs_f64() * 1000.0;
@@ -443,6 +557,14 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                         Ok(t) => render_timings = t,
                         Err(err) => eprintln!("[ZeroUI] Frame render failed: {err}"),
                     }
+                }
+                let a11y_due = self.a11y_dirty
+                    || (rebuilt
+                        && self
+                            .last_a11y_publish
+                            .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(500)));
+                if self.a11y_active && a11y_due {
+                    self.publish_a11y_tree();
                 }
                 self.ctx.last_frame_profile = FrameProfile {
                     view_ms,
@@ -513,9 +635,13 @@ pub fn run<A: ZApplication + 'static>(
 }
 
 pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
-    // Load system font database in parallel while the window and DX12/Vulkan device initialize.
+    // Load system font DB and warm Vulkan/Primary adapter/device/pipeline cache off-thread.
     let font_loader = Some(std::thread::spawn(TextEngine::new));
-    let event_loop = EventLoop::new().map_err(|e| format!("EventLoop error: {e}"))?;
+    let gpu_preinit = Some(std::thread::spawn(GpuPreInit::start));
+    let event_loop = EventLoop::<UserEvent>::with_user_event()
+        .build()
+        .map_err(|e| format!("EventLoop error: {e}"))?;
+    let event_proxy = event_loop.create_proxy();
     let ctx = UiContext::new(ZTheme::clean_light());
     let mut state = RunnerState {
         title: opts.title,
@@ -526,8 +652,15 @@ pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> 
         ctx,
         window: None,
         gpu: None,
+        gpu_preinit,
         text_engine: None,
         font_loader,
+        event_proxy,
+        accesskit: None,
+        a11y_active: false,
+        a11y_dirty: false,
+        last_a11y_publish: None,
+        a11y_action_map: HashMap::new(),
         tree: UiTree::new(),
         draw_list: DrawList::default(),
         cursor_pos: (0.0, 0.0),
