@@ -1,4 +1,4 @@
-use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect, TextCmd};
+use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect};
 use crate::element::{ActionId, Element, ElementKind, ImageFit};
 use crate::style::{Align, FlexDir, Justify, Length, Overflow, Style};
 use crate::theme::Color;
@@ -34,20 +34,34 @@ impl TextMeasurer for SimpleTextMeasurer {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReconcileStats {
+    pub reused_nodes: usize,
+    pub created_nodes: usize,
+    pub removed_nodes: usize,
+    pub layout_dirty_nodes: usize,
+    pub layout_skipped: bool,
+}
+
 struct ArenaNode {
     style: Style,
     kind: ElementKind,
     on_click: Option<ActionId>,
     children: Vec<usize>,
     taffy_id: NodeId,
+    last_measured: Option<(f32, f32)>,
 }
 
-/// Flat Arena UI Tree powered by `taffy` Flexbox layout, viewport culling, and reverse-order hit-testing.
+/// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
 pub struct UiTree {
-    nodes: Vec<ArenaNode>,
+    nodes: Vec<Option<ArenaNode>>,
     rects: Vec<Rect>,
+    free_slots: Vec<usize>,
+    live_count: usize,
     root_idx: Option<usize>,
     taffy: TaffyTree<usize>,
+    last_viewport: (f32, f32),
+    last_stats: ReconcileStats,
 }
 
 impl Default for UiTree {
@@ -59,15 +73,23 @@ impl Default for UiTree {
 impl UiTree {
     pub fn new() -> Self {
         Self {
-            nodes: Vec::with_capacity(128),
-            rects: Vec::with_capacity(128),
+            nodes: Vec::with_capacity(256),
+            rects: Vec::with_capacity(256),
+            free_slots: Vec::new(),
+            live_count: 0,
             root_idx: None,
             taffy: TaffyTree::new(),
+            last_viewport: (-1.0, -1.0),
+            last_stats: ReconcileStats::default(),
         }
     }
 
     pub fn node_count(&self) -> usize {
-        self.nodes.len()
+        self.live_count
+    }
+
+    pub fn last_reconcile_stats(&self) -> ReconcileStats {
+        self.last_stats
     }
 
     pub fn build_and_layout(
@@ -77,18 +99,35 @@ impl UiTree {
         viewport_h: f32,
         measurer: &mut dyn TextMeasurer,
     ) {
-        self.nodes.clear();
-        self.rects.clear();
-        self.taffy.clear();
+        let vw = viewport_w.max(1.0);
+        let vh = viewport_h.max(1.0);
+        let mut stats = ReconcileStats::default();
 
-        let root_idx = self.insert_element(root);
-        self.root_idx = Some(root_idx);
-        self.rects.resize(self.nodes.len(), Rect::default());
+        let (root_idx, any_dirty) = if let Some(existing_root) = self.root_idx {
+            let dirty = self.reconcile_node(existing_root, root, measurer, &mut stats);
+            (existing_root, dirty)
+        } else {
+            let idx = self.insert_element(root, measurer, &mut stats);
+            self.root_idx = Some(idx);
+            (idx, true)
+        };
 
-        let root_taffy = self.nodes[root_idx].taffy_id;
+        let viewport_changed =
+            (vw - self.last_viewport.0).abs() > 0.01 || (vh - self.last_viewport.1).abs() > 0.01;
+
+        if !any_dirty && !viewport_changed {
+            stats.layout_skipped = true;
+            self.last_stats = stats;
+            return;
+        }
+
+        let root_taffy = self.nodes[root_idx]
+            .as_ref()
+            .expect("root node present")
+            .taffy_id;
         let avail = Size {
-            width: AvailableSpace::Definite(viewport_w.max(1.0)),
-            height: AvailableSpace::Definite(viewport_h.max(1.0)),
+            width: AvailableSpace::Definite(vw),
+            height: AvailableSpace::Definite(vh),
         };
 
         let nodes_ref = &self.nodes;
@@ -106,9 +145,12 @@ impl UiTree {
                     return Size::ZERO;
                 };
                 let idx = *idx_ref;
-                match &nodes_ref[idx].kind {
+                let Some(node) = nodes_ref.get(idx).and_then(|n| n.as_ref()) else {
+                    return Size::ZERO;
+                };
+                match &node.kind {
                     ElementKind::Text(txt) => {
-                        let st = &nodes_ref[idx].style;
+                        let st = &node.style;
                         let max_w = match (known_dims.width, avail_space.width) {
                             (Some(w), _) => Some(w),
                             (None, AvailableSpace::Definite(w)) => Some(w),
@@ -126,46 +168,236 @@ impl UiTree {
         );
 
         self.flatten_rects(root_idx, 0.0, 0.0);
+        self.last_viewport = (vw, vh);
+        self.last_stats = stats;
     }
 
-    fn insert_element(&mut self, el: Element) -> usize {
-        let idx = self.nodes.len();
+    fn alloc_slot(&mut self) -> usize {
+        if let Some(slot) = self.free_slots.pop() {
+            slot
+        } else {
+            let slot = self.nodes.len();
+            self.nodes.push(None);
+            self.rects.push(Rect::default());
+            slot
+        }
+    }
+
+    fn insert_element(
+        &mut self,
+        el: Element,
+        measurer: &mut dyn TextMeasurer,
+        stats: &mut ReconcileStats,
+    ) -> usize {
+        let idx = self.alloc_slot();
         let taffy_style = to_taffy_style(&el.style);
         let taffy_id = self
             .taffy
             .new_leaf_with_context(taffy_style, idx)
             .expect("taffy leaf");
 
+        let measured = match &el.kind {
+            ElementKind::Text(txt) => {
+                Some(measurer.measure(txt, el.style.font_size, el.style.bold, el.style.mono, None))
+            }
+            _ => None,
+        };
+
         let has_children = !el.children.is_empty();
-        self.nodes.push(ArenaNode {
+        self.nodes[idx] = Some(ArenaNode {
             style: el.style,
             kind: el.kind,
             on_click: el.on_click,
             children: Vec::with_capacity(el.children.len()),
             taffy_id,
+            last_measured: measured,
         });
+        self.live_count += 1;
+        stats.created_nodes += 1;
+        stats.layout_dirty_nodes += 1;
 
         if has_children {
             let mut child_taffy_ids = Vec::with_capacity(el.children.len());
             let mut child_indices = Vec::with_capacity(el.children.len());
             for child in el.children {
-                let c_idx = self.insert_element(child);
-                child_taffy_ids.push(self.nodes[c_idx].taffy_id);
+                let c_idx = self.insert_element(child, measurer, stats);
+                let c_taffy = self.nodes[c_idx].as_ref().unwrap().taffy_id;
+                child_taffy_ids.push(c_taffy);
                 child_indices.push(c_idx);
             }
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
-            self.nodes[idx].children = child_indices;
+            self.nodes[idx].as_mut().unwrap().children = child_indices;
         }
 
         idx
     }
 
+    fn remove_subtree(&mut self, idx: usize, stats: &mut ReconcileStats) {
+        let Some(mut node) = self.nodes[idx].take() else {
+            return;
+        };
+        for c_idx in node.children.drain(..) {
+            self.remove_subtree(c_idx, stats);
+        }
+        let _ = self.taffy.remove(node.taffy_id);
+        self.free_slots.push(idx);
+        self.live_count = self.live_count.saturating_sub(1);
+        stats.removed_nodes += 1;
+    }
+
+    fn reconcile_node(
+        &mut self,
+        idx: usize,
+        mut el: Element,
+        measurer: &mut dyn TextMeasurer,
+        stats: &mut ReconcileStats,
+    ) -> bool {
+        stats.reused_nodes += 1;
+        let new_children = std::mem::take(&mut el.children);
+
+        let (taffy_id, mut dirty, old_children_len) = {
+            let node = self.nodes[idx].as_mut().expect("reconcile node exists");
+            let mut node_dirty = false;
+
+            let layout_style_changed = !node.style.layout_eq(&el.style);
+            let font_changed = node.style.font_size.to_bits() != el.style.font_size.to_bits()
+                || node.style.bold != el.style.bold
+                || node.style.mono != el.style.mono;
+
+            if layout_style_changed {
+                let _ = self
+                    .taffy
+                    .set_style(node.taffy_id, to_taffy_style(&el.style));
+                node_dirty = true;
+            }
+            node.style = el.style;
+            node.on_click = el.on_click;
+
+            match (&mut node.kind, el.kind) {
+                (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {
+                    if *old_txt != new_txt || font_changed {
+                        let new_m = measurer.measure(
+                            &new_txt,
+                            node.style.font_size,
+                            node.style.bold,
+                            node.style.mono,
+                            None,
+                        );
+                        *old_txt = new_txt;
+                        if node.last_measured != Some(new_m) {
+                            node.last_measured = Some(new_m);
+                            let _ = self.taffy.mark_dirty(node.taffy_id);
+                            node_dirty = true;
+                        }
+                    }
+                }
+                (old_kind, ElementKind::Text(new_txt)) => {
+                    let new_m = measurer.measure(
+                        &new_txt,
+                        node.style.font_size,
+                        node.style.bold,
+                        node.style.mono,
+                        None,
+                    );
+                    *old_kind = ElementKind::Text(new_txt);
+                    node.last_measured = Some(new_m);
+                    let _ = self.taffy.mark_dirty(node.taffy_id);
+                    node_dirty = true;
+                }
+                (
+                    ElementKind::Image {
+                        handle,
+                        fit,
+                        zoom,
+                        pan,
+                        img_size,
+                    },
+                    ElementKind::Image {
+                        handle: nh,
+                        fit: nf,
+                        zoom: nz,
+                        pan: np,
+                        img_size: ns,
+                    },
+                ) => {
+                    *handle = nh;
+                    *fit = nf;
+                    *zoom = nz;
+                    *pan = np;
+                    *img_size = ns;
+                }
+                (ElementKind::Container, ElementKind::Container) => {}
+                (old_kind, new_kind) => {
+                    *old_kind = new_kind;
+                    node.last_measured = None;
+                    let _ = self.taffy.mark_dirty(node.taffy_id);
+                    node_dirty = true;
+                }
+            }
+
+            if node_dirty {
+                stats.layout_dirty_nodes += 1;
+            }
+            (node.taffy_id, node_dirty, node.children.len())
+        };
+
+        let new_len = new_children.len();
+        let common = old_children_len.min(new_len);
+        let mut iter = new_children.into_iter();
+
+        for pos in 0..common {
+            let child_el = iter.next().unwrap();
+            let c_idx = self.nodes[idx].as_ref().unwrap().children[pos];
+            if self.reconcile_node(c_idx, child_el, measurer, stats) {
+                dirty = true;
+            }
+        }
+
+        if new_len != old_children_len {
+            if new_len > old_children_len {
+                let mut added_indices = Vec::with_capacity(new_len - old_children_len);
+                for extra_el in iter {
+                    let c_idx = self.insert_element(extra_el, measurer, stats);
+                    added_indices.push(c_idx);
+                }
+                self.nodes[idx]
+                    .as_mut()
+                    .unwrap()
+                    .children
+                    .extend(added_indices);
+            } else {
+                let removed: Vec<usize> = self.nodes[idx]
+                    .as_mut()
+                    .unwrap()
+                    .children
+                    .drain(new_len..)
+                    .collect();
+                for r_idx in removed {
+                    self.remove_subtree(r_idx, stats);
+                }
+            }
+
+            let child_taffy_ids: Vec<NodeId> = self.nodes[idx]
+                .as_ref()
+                .unwrap()
+                .children
+                .iter()
+                .map(|&c_idx| self.nodes[c_idx].as_ref().unwrap().taffy_id)
+                .collect();
+            let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
+            dirty = true;
+            stats.layout_dirty_nodes += 1;
+        }
+
+        dirty
+    }
+
     fn flatten_rects(&mut self, idx: usize, parent_x: f32, parent_y: f32) {
-        let layout = self
-            .taffy
-            .layout(self.nodes[idx].taffy_id)
-            .copied()
-            .unwrap_or_default();
+        let (taffy_id, scroll_y, child_count) = {
+            let node = self.nodes[idx].as_ref().expect("flatten node exists");
+            (node.taffy_id, node.style.scroll_y, node.children.len())
+        };
+        let layout = self.taffy.layout(taffy_id).copied().unwrap_or_default();
         let abs = Rect {
             x: parent_x + layout.location.x,
             y: parent_y + layout.location.y,
@@ -174,37 +406,53 @@ impl UiTree {
         };
         self.rects[idx] = abs;
 
-        let child_count = self.nodes[idx].children.len();
+        let child_origin_y = abs.y - scroll_y;
         for c in 0..child_count {
-            let c_idx = self.nodes[idx].children[c];
-            self.flatten_rects(c_idx, abs.x, abs.y);
+            let c_idx = self.nodes[idx].as_ref().unwrap().children[c];
+            self.flatten_rects(c_idx, abs.x, child_origin_y);
         }
     }
 
-    /// Topmost interactive node hit-test in reverse paint order.
+    /// Topmost interactive node hit-test prioritizing highest `z_index`, then reverse paint order.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<ActionId> {
         let root = self.root_idx?;
-        self.hit_test_node(root, x, y)
+        let mut best: Option<(i16, ActionId)> = None;
+        self.hit_test_node(root, x, y, 0, &mut best);
+        best.map(|(_, action)| action)
     }
 
-    fn hit_test_node(&self, idx: usize, x: f32, y: f32) -> Option<ActionId> {
+    fn hit_test_node(
+        &self,
+        idx: usize,
+        x: f32,
+        y: f32,
+        parent_z: i16,
+        best: &mut Option<(i16, ActionId)>,
+    ) {
+        let Some(node) = self.nodes[idx].as_ref() else {
+            return;
+        };
         let rect = self.rects[idx];
-        if self.nodes[idx].style.overflow == Overflow::Hidden && !rect.contains(x, y) {
-            return None;
+        if node.style.overflow == Overflow::Hidden && !rect.contains(x, y) {
+            return;
         }
 
-        for &c_idx in self.nodes[idx].children.iter().rev() {
-            if let Some(hit) = self.hit_test_node(c_idx, x, y) {
-                return Some(hit);
-            }
+        let effective_z = parent_z.max(node.style.z_index);
+        for &c_idx in node.children.iter().rev() {
+            self.hit_test_node(c_idx, x, y, effective_z, best);
         }
 
         if rect.contains(x, y) {
-            if let Some(action) = self.nodes[idx].on_click {
-                return Some(action);
+            if let Some(action) = node.on_click {
+                let replace = match *best {
+                    None => true,
+                    Some((bz, _)) => effective_z > bz,
+                };
+                if replace {
+                    *best = Some((effective_z, action));
+                }
             }
         }
-        None
     }
 
     pub fn collect_draw_list(
@@ -215,9 +463,9 @@ impl UiTree {
         out: &mut DrawList,
     ) {
         out.clear();
-        out.node_count = self.nodes.len();
+        out.node_count = self.live_count;
         if let Some(root) = self.root_idx {
-            self.collect_node(root, viewport, hovered_action, inspector_enabled, out);
+            self.collect_node(root, viewport, 0, hovered_action, inspector_enabled, out);
         }
     }
 
@@ -225,11 +473,14 @@ impl UiTree {
         &self,
         idx: usize,
         clip: Rect,
+        parent_z: i16,
         hovered_action: Option<ActionId>,
         inspector_enabled: bool,
         out: &mut DrawList,
     ) {
-        let node = &self.nodes[idx];
+        let Some(node) = self.nodes[idx].as_ref() else {
+            return;
+        };
         let rect = self.rects[idx];
 
         // Viewport culling: skip entire invisible subtrees
@@ -238,6 +489,7 @@ impl UiTree {
             return;
         }
 
+        let effective_z = parent_z.max(node.style.z_index);
         let next_clip = if node.style.overflow == Overflow::Hidden {
             rect.intersect(&clip)
         } else {
@@ -255,29 +507,33 @@ impl UiTree {
         };
 
         if bg.a > 0.001 || (node.style.border_width > 0.0 && node.style.border_color.a > 0.001) {
-            out.quads.push(QuadCmd {
-                rect,
-                bg_color: bg,
-                border_color: node.style.border_color,
-                corner_radius: node.style.corner_radius,
-                border_width: node.style.border_width,
-                clip_rect: clip,
-            });
+            out.push_quad(
+                QuadCmd {
+                    rect,
+                    bg_color: bg,
+                    border_color: node.style.border_color,
+                    corner_radius: node.style.corner_radius,
+                    border_width: node.style.border_width,
+                    clip_rect: clip,
+                },
+                effective_z,
+            );
         }
 
         match &node.kind {
             ElementKind::Container => {}
             ElementKind::Text(s) => {
                 if !s.is_empty() {
-                    out.texts.push(TextCmd {
+                    out.push_text(
                         rect,
-                        text: s.clone(),
-                        color: node.style.text_color,
-                        font_size: node.style.font_size,
-                        bold: node.style.bold,
-                        mono: node.style.mono,
-                        clip_rect: clip,
-                    });
+                        s,
+                        node.style.text_color,
+                        node.style.font_size,
+                        node.style.bold,
+                        node.style.mono,
+                        clip,
+                        effective_z,
+                    );
                 }
             }
             ElementKind::Image {
@@ -289,13 +545,16 @@ impl UiTree {
             } => {
                 let target_rect = compute_image_rect(rect, *img_size, *fit, *zoom, *pan);
                 if target_rect.intersects(&next_clip) {
-                    out.images.push(ImageCmd {
-                        rect: target_rect,
-                        handle: *handle,
-                        tint: Color::rgb_u8(255, 255, 255),
-                        uv_rect: [0.0, 0.0, 1.0, 1.0],
-                        clip_rect: next_clip,
-                    });
+                    out.push_image(
+                        ImageCmd {
+                            rect: target_rect,
+                            handle: *handle,
+                            tint: Color::rgb_u8(255, 255, 255),
+                            uv_rect: [0.0, 0.0, 1.0, 1.0],
+                            clip_rect: next_clip,
+                        },
+                        effective_z,
+                    );
                 }
             }
         }
@@ -312,7 +571,14 @@ impl UiTree {
         }
 
         for &c_idx in &node.children {
-            self.collect_node(c_idx, next_clip, hovered_action, inspector_enabled, out);
+            self.collect_node(
+                c_idx,
+                next_clip,
+                effective_z,
+                hovered_action,
+                inspector_enabled,
+                out,
+            );
         }
     }
 }

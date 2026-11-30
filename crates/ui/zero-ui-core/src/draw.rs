@@ -84,17 +84,79 @@ pub struct DrawList {
     pub texts: Vec<TextCmd>,
     pub images: Vec<ImageCmd>,
     pub wireframes: Vec<QuadCmd>,
+    pub quad_layers: Vec<i16>,
+    pub text_layers: Vec<i16>,
+    pub image_layers: Vec<i16>,
+    pub has_layers: bool,
     pub node_count: usize,
     pub culled_count: usize,
+    text_pool: Vec<String>,
 }
 
 impl DrawList {
     pub fn clear(&mut self) {
         self.quads.clear();
-        self.texts.clear();
+        self.quad_layers.clear();
+        for mut cmd in self.texts.drain(..) {
+            if self.text_pool.len() < 4096 {
+                cmd.text.clear();
+                self.text_pool.push(cmd.text);
+            }
+        }
+        self.text_layers.clear();
         self.images.clear();
+        self.image_layers.clear();
         self.wireframes.clear();
+        self.has_layers = false;
         self.node_count = 0;
         self.culled_count = 0;
+    }
+
+    #[inline]
+    pub fn push_quad(&mut self, cmd: QuadCmd, z: i16) {
+        if z != 0 {
+            self.has_layers = true;
+        }
+        self.quads.push(cmd);
+        self.quad_layers.push(z);
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_text(
+        &mut self,
+        rect: Rect,
+        src_text: &str,
+        color: Color,
+        font_size: f32,
+        bold: bool,
+        mono: bool,
+        clip_rect: Rect,
+        z: i16,
+    ) {
+        if z != 0 {
+            self.has_layers = true;
+        }
+        let mut s = self.text_pool.pop().unwrap_or_default();
+        s.push_str(src_text);
+        self.texts.push(TextCmd {
+            rect,
+            text: s,
+            color,
+            font_size,
+            bold,
+            mono,
+            clip_rect,
+        });
+        self.text_layers.push(z);
+    }
+
+    #[inline]
+    pub fn push_image(&mut self, cmd: ImageCmd, z: i16) {
+        if z != 0 {
+            self.has_layers = true;
+        }
+        self.images.push(cmd);
+        self.image_layers.push(z);
     }
 }

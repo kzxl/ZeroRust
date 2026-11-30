@@ -122,3 +122,22 @@ Implemented in commit `P0` across:
 | **Test Suite (`zero-ui* --all-targets`)** | `8/8` passed | **`10/10` passed** | Added single-pass & dirty-band proofs |
 
 > **Empirical conclusion after P0**: Text double-shaping is eliminated (`text_layout_ms <= 0.12 ms`), leaving `taffy.clear()` full-tree relayout (`controls` `layout_ms = 3.5936 ms`, `87.3%` of CPU pipeline) and `acquire_ms` DX12 swapchain wait (`1.2685 ms` in `grid10k` now that CPU dropped below GPU cadence) as the dominant remaining opportunities for **P1** (incremental retained `UiTree` + Z-layer batching + `PipelineCache`).
+
+---
+
+## 5. P1 Optimization Verification (Baseline vs P0 vs P1)
+
+Implemented across:
+- [`crates/ui/zero-ui-core/src/tree.rs`](../crates/ui/zero-ui-core/src/tree.rs), [`style.rs`](../crates/ui/zero-ui-core/src/style.rs), [`draw.rs`](../crates/ui/zero-ui-core/src/draw.rs), [`element.rs`](../crates/ui/zero-ui-core/src/element.rs): incremental retained-arena `UiTree` reconciliation (no `taffy.clear()`, `layout_eq` separating layout vs paint-only fields, cached `last_measured` text width skipping unchanged monospace `mark_dirty`, `DrawList` recycled `text_pool`, and hierarchical `z_index` + `scroll_y`).
+- [`crates/ui/zero-ui-render/src/gpu.rs`](../crates/ui/zero-ui-render/src/gpu.rs): `wgpu::Backends::PRIMARY`, persistent disk `PipelineCache`, and sorted Z-layer sub-range draw batching (zero extra vertex buffers; fast 2-call path when `has_layers == false`).
+- [`crates/ui/zero-ui/src/app.rs`](../crates/ui/zero-ui/src/app.rs), [`widgets/inputs.rs`](../crates/ui/zero-ui/src/widgets/inputs.rs), [`widgets/navigation.rs`](../crates/ui/zero-ui/src/widgets/navigation.rs): background-thread `TextEngine::new()` overlapping GPU/window init, `z_index(20)` on expanded `z_select` popups, and `z_scroll_view`.
+
+| Scenario / Metric | Baseline | After P0 | After P1 | Total Gain (vs Baseline) |
+| --- | ---: | ---: | ---: | --- |
+| **`font_init_ms` (wall wait on main thread)** | `52.412 ms` | `51.451 ms` | **`0.008 ms`** | **-99.98% (overlapped GPU init)** |
+| **Cold Startup (`run_bench.ps1` median of 5)** | `322.683 ms` | — | **`240.878 ms`** | **-25.4%** (`235.29 MB` WS) |
+| **500 Controls (`run_bench.ps1` vs WinForms)** | `5.045 ms` (`198.2 FPS`) | `4.385 ms` (`228.1 FPS`) | **`3.833 ms` (`260.9 FPS`)** | **`1.32x` faster · `52.47x` vs WinForms** |
+| **500 Controls `layout_ms` (`--profile`)** | `3.6849 ms` | `3.5936 ms` | **`3.0138 ms`** | **-18.2%** (with 125 bars mutating every frame; `0 ms` when static) |
+| **10k Virtual Grid (`--profile`)** | `5.955 ms` (`167.9 FPS`) | `3.077 ms` (`325.0 FPS`) | **`2.694 ms` (`371.2 FPS`)** | **`2.21x` faster (-54.8%) · `20.47x` vs WinForms** |
+| **10k Grid `layout_ms` (`--profile`)** | `4.4032 ms` | `1.2215 ms` | **`0.7400 ms`** | **`5.95x` faster (-83.2%)** |
+| **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `10/10` | **`14/14` passed** | Zero failures, zero warnings |

@@ -95,6 +95,34 @@ pub struct Style {
     pub font_size: f32,
     pub bold: bool,
     pub mono: bool,
+    pub z_index: i16,
+    pub scroll_y: f32,
+}
+
+impl Style {
+    /// Returns true when every layout-affecting property matches `other`, ignoring paint-only fields.
+    #[inline]
+    pub fn layout_eq(&self, other: &Self) -> bool {
+        self.direction == other.direction
+            && self.width == other.width
+            && self.height == other.height
+            && self.min_width == other.min_width
+            && self.min_height == other.min_height
+            && self.max_width == other.max_width
+            && self.max_height == other.max_height
+            && self.padding == other.padding
+            && self.margin == other.margin
+            && self.gap == other.gap
+            && self.flex_grow.to_bits() == other.flex_grow.to_bits()
+            && self.flex_shrink.to_bits() == other.flex_shrink.to_bits()
+            && self.align_items == other.align_items
+            && self.justify_content == other.justify_content
+            && self.overflow == other.overflow
+            && self.font_size.to_bits() == other.font_size.to_bits()
+            && self.bold == other.bold
+            && self.mono == other.mono
+            && self.scroll_y.to_bits() == other.scroll_y.to_bits()
+    }
 }
 
 impl Default for Style {
@@ -124,6 +152,8 @@ impl Default for Style {
             font_size: 13.0,
             bold: false,
             mono: false,
+            z_index: 0,
+            scroll_y: 0.0,
         }
     }
 }

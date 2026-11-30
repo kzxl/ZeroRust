@@ -8,7 +8,7 @@ pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{box_el, col, image_el, row, spacer, text, ActionId, Element, ElementKind, ImageFit};
 pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, Style};
 pub use theme::{Color, ZTheme};
-pub use tree::{compute_image_rect, SimpleTextMeasurer, TextMeasurer, UiTree};
+pub use tree::{compute_image_rect, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree};
 
 #[cfg(test)]
 mod tests {
@@ -71,5 +71,92 @@ mod tests {
         assert!((r.h - 400.0).abs() < 0.01);
         assert!((r.x - 16.0).abs() < 0.01);
         assert!((r.y - 116.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn incremental_reconcile_reuses_nodes_and_skips_clean_layout() {
+        let build = |bg: Color| {
+            col()
+                .fill()
+                .bg(bg)
+                .child(
+                    row()
+                        .h(40.0)
+                        .gap(8.0)
+                        .child(box_el().w(80.0).h(28.0).bg(Color::hex(0x0284C7)))
+                        .child(spacer())
+                        .child(text("OK").mono()),
+                )
+                .child(box_el().flex_1().bg(Color::hex(0xFFFFFF)))
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(build(Color::hex(0xF8FAFC)), 800.0, 600.0, &mut measurer);
+        assert_eq!(tree.last_reconcile_stats().created_nodes, 6);
+
+        // Second frame changes only paint color (`bg`) — structure and layout stay identical.
+        tree.build_and_layout(build(Color::hex(0x0D1117)), 800.0, 600.0, &mut measurer);
+        let stats = tree.last_reconcile_stats();
+        assert_eq!(stats.reused_nodes, 6);
+        assert_eq!(stats.created_nodes, 0);
+        assert_eq!(stats.removed_nodes, 0);
+        assert!(stats.layout_skipped, "paint-only update must skip Taffy solver");
+    }
+
+    #[test]
+    fn monospace_text_same_size_update_skips_taffy_layout() {
+        let make = |sku: &str| {
+            row()
+                .w(300.0)
+                .h(30.0)
+                .child(text(sku).font_size(12.0).mono())
+        };
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(make("SKU-0001"), 400.0, 100.0, &mut measurer);
+        tree.build_and_layout(make("SKU-9999"), 400.0, 100.0, &mut measurer);
+        let stats = tree.last_reconcile_stats();
+        assert!(
+            stats.layout_skipped,
+            "same-width monospace text update must not trigger Taffy solver"
+        );
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 100.0), None, false, &mut dl);
+        assert_eq!(dl.texts[0].text, "SKU-9999");
+    }
+
+    #[test]
+    fn z_index_overlay_wins_hit_test_and_sets_draw_layers() {
+        let root = row()
+            .w(200.0)
+            .h(40.0)
+            .child(
+                box_el()
+                    .w(100.0)
+                    .h(40.0)
+                    .z_index(10)
+                    .bg(Color::hex(0x0284C7))
+                    .on_click(99),
+            )
+            .child(
+                box_el()
+                    .w(100.0)
+                    .h(40.0)
+                    .bg(Color::hex(0xFFFFFF))
+                    .on_click(11),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 200.0, 40.0, &mut measurer);
+        assert_eq!(tree.hit_test(50.0, 20.0), Some(99));
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 200.0, 40.0), None, false, &mut dl);
+        assert!(dl.has_layers);
+        assert_eq!(dl.quad_layers[0], 10);
+        assert_eq!(dl.quad_layers[1], 0);
     }
 }

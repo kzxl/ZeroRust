@@ -144,7 +144,8 @@ struct RunnerState<A: ZApplication> {
     ctx: UiContext,
     window: Option<Arc<Window>>,
     gpu: Option<GpuRenderer>,
-    text_engine: TextEngine,
+    text_engine: Option<TextEngine>,
+    font_loader: Option<std::thread::JoinHandle<TextEngine>>,
     tree: UiTree,
     draw_list: DrawList,
     cursor_pos: (f32, f32),
@@ -157,6 +158,19 @@ struct RunnerState<A: ZApplication> {
 }
 
 impl<A: ZApplication> RunnerState<A> {
+    fn ensure_text_engine(&mut self) -> &mut TextEngine {
+        if self.text_engine.is_none() {
+            if let Some(handle) = self.font_loader.take() {
+                let t_wait = Instant::now();
+                let engine = handle.join().unwrap_or_else(|_| TextEngine::new());
+                self.ctx.startup_profile.font_init_ms = t_wait.elapsed().as_secs_f64() * 1000.0;
+                self.text_engine = Some(engine);
+            } else {
+                self.text_engine = Some(TextEngine::new());
+            }
+        }
+        self.text_engine.as_mut().expect("text engine initialized")
+    }
     fn flush_gpu_resources(&mut self) {
         if let Some(ref mut gpu) = self.gpu {
             for h in self.ctx.pending_removals.drain(..) {
@@ -207,6 +221,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     }
                     Err(err) => eprintln!("[ZeroUI] GPU init failed: {err}"),
                 }
+                let _ = self.ensure_text_engine();
                 win.focus_window();
                 self.window = Some(win);
                 self.app.on_init(&mut self.ctx);
@@ -345,7 +360,9 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 } else {
                     (self.init_width as f32, self.init_height as f32, 1.0)
                 };
-                self.text_engine.set_scale_factor(scale);
+                let _ = self.ensure_text_engine();
+                let text_engine = self.text_engine.as_mut().expect("text engine initialized");
+                text_engine.set_scale_factor(scale);
 
                 let mut view_ms = 0.0;
                 let mut layout_ms = 0.0;
@@ -355,8 +372,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                     view_ms = t_view.elapsed().as_secs_f64() * 1000.0;
 
                     let t_layout = Instant::now();
-                    self.tree
-                        .build_and_layout(root, lw, lh, &mut self.text_engine);
+                    self.tree.build_and_layout(root, lw, lh, text_engine);
                     layout_ms = t_layout.elapsed().as_secs_f64() * 1000.0;
                     self.layout_dirty = false;
                 }
@@ -376,7 +392,7 @@ impl<A: ZApplication> ApplicationHandler for RunnerState<A> {
                 if let Some(ref mut gpu) = self.gpu {
                     match gpu.render_profiled(
                         &self.draw_list,
-                        &mut self.text_engine,
+                        text_engine,
                         self.ctx.theme.bg_primary,
                         scale,
                     ) {
@@ -453,11 +469,10 @@ pub fn run<A: ZApplication + 'static>(
 }
 
 pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
+    // Load system font database in parallel while the window and DX12/Vulkan device initialize.
+    let font_loader = Some(std::thread::spawn(TextEngine::new));
     let event_loop = EventLoop::new().map_err(|e| format!("EventLoop error: {e}"))?;
-    let t_font = Instant::now();
-    let text_engine = TextEngine::new();
-    let mut ctx = UiContext::new(ZTheme::clean_light());
-    ctx.startup_profile.font_init_ms = t_font.elapsed().as_secs_f64() * 1000.0;
+    let ctx = UiContext::new(ZTheme::clean_light());
     let mut state = RunnerState {
         title: opts.title,
         init_width: opts.width,
@@ -467,7 +482,8 @@ pub fn run_with_options<A: ZApplication + 'static>(opts: RunOptions, app: A) -> 
         ctx,
         window: None,
         gpu: None,
-        text_engine,
+        text_engine: None,
+        font_loader,
         tree: UiTree::new(),
         draw_list: DrawList::default(),
         cursor_pos: (0.0, 0.0),

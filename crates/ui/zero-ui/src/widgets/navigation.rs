@@ -140,3 +140,53 @@ pub fn z_breadcrumb(segments: &[(&str, Option<ActionId>)], theme: &ZTheme) -> El
     }
     bar
 }
+
+/// Clipped scrollable viewport with proportional scrollbar thumb indicator.
+pub fn z_scroll_view(
+    viewport_height: f32,
+    content_height: f32,
+    scroll_y: f32,
+    content: Element,
+    theme: &ZTheme,
+) -> Element {
+    let vh = viewport_height.max(32.0);
+    let ch = content_height.max(vh);
+    let max_scroll = (ch - vh).max(0.0);
+    let clamped_scroll = scroll_y.clamp(0.0, max_scroll);
+    let has_overflow = max_scroll > 0.5;
+
+    let thumb_ratio = (vh / ch).clamp(0.08, 1.0);
+    let thumb_h = (vh * thumb_ratio).max(18.0);
+    let track_rem = (vh - thumb_h).max(0.0);
+    let offset_ratio = if max_scroll > 0.0 {
+        clamped_scroll / max_scroll
+    } else {
+        0.0
+    };
+    let thumb_top = track_rem * offset_ratio;
+
+    let mut track = col()
+        .w(8.0)
+        .h(vh)
+        .p(1.0)
+        .rounded(4.0)
+        .bg(theme.bg_input);
+    if has_overflow {
+        if thumb_top > 0.5 {
+            track = track.child(box_el().w(6.0).h(thumb_top));
+        }
+        track = track.child(box_el().w(6.0).h(thumb_h).rounded(3.0).bg(theme.border_default));
+    }
+
+    let inner_col = col()
+        .flex_1()
+        .h(vh)
+        .clip()
+        .scroll_y(clamped_scroll)
+        .child(content);
+    let mut wrap = row().w_full().h(vh).gap(6.0).clip().child(inner_col);
+    if has_overflow {
+        wrap = wrap.child(track);
+    }
+    wrap
+}

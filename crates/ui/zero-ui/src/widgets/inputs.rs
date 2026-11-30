@@ -268,7 +268,8 @@ pub fn z_select(
             .gap(2.0)
             .rounded(6.0)
             .bg(theme.bg_card)
-            .border(1.0, theme.border_default);
+            .border(1.0, theme.border_default)
+            .z_index(20);
 
         for (opt, action) in options {
             let selected = *opt == current;

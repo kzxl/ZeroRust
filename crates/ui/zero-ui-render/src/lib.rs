@@ -138,4 +138,27 @@ mod tests {
             .expect("atlas should track dirty row band");
         assert!(slice.height > 0 && slice.height < text::ATLAS_SIZE);
     }
+
+    #[test]
+    fn collect_sorted_layers_deduplicates_and_orders_z_indices() {
+        let mut dl = zero_ui_core::DrawList::default();
+        let rect = Rect::new(0.0, 0.0, 20.0, 20.0);
+        dl.push_quad(
+            zero_ui_core::QuadCmd {
+                rect,
+                bg_color: ZTheme::clean_light().bg_card,
+                border_color: zero_ui_core::Color::TRANSPARENT,
+                corner_radius: 0.0,
+                border_width: 0.0,
+                clip_rect: rect,
+            },
+            20,
+        );
+        dl.push_text(rect, "Hi", ZTheme::clean_light().text_primary, 12.0, false, false, rect, 0);
+        dl.push_text(rect, "Top", ZTheme::clean_light().text_primary, 12.0, false, false, rect, 20);
+        assert!(dl.has_layers);
+        let mut layers = Vec::new();
+        gpu::collect_sorted_layers(&dl, &mut layers);
+        assert_eq!(layers, vec![0, 20]);
+    }
 }

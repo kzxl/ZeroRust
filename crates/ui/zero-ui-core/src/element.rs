@@ -207,6 +207,16 @@ impl Element {
         self
     }
 
+    pub fn z_index(mut self, z: i16) -> Self {
+        self.style.z_index = z;
+        self
+    }
+
+    pub fn scroll_y(mut self, offset_y: f32) -> Self {
+        self.style.scroll_y = offset_y.max(0.0);
+        self
+    }
+
     pub fn zoom_pan(mut self, zoom: f32, pan_x: f32, pan_y: f32) -> Self {
         if let ElementKind::Image {
             zoom: ref mut z,

@@ -55,8 +55,27 @@ fn srgb_channel_to_linear(c: f32) -> f64 {
     }
 }
 
+/// Collects sorted unique `z_index` layers across quads, images, and texts.
+pub fn collect_sorted_layers(draw_list: &DrawList, out: &mut Vec<i16>) {
+    out.clear();
+    out.extend_from_slice(&draw_list.quad_layers);
+    out.extend_from_slice(&draw_list.image_layers);
+    out.extend_from_slice(&draw_list.text_layers);
+    out.sort_unstable();
+    out.dedup();
+}
+
 /// Compile `shader.wgsl` and create both production render pipelines and layouts.
 pub fn create_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) -> PipelineBundle {
+    create_pipelines_with_cache(device, format, None)
+}
+
+/// Compile `shader.wgsl` with an optional `wgpu::PipelineCache`.
+pub fn create_pipelines_with_cache(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    cache: Option<&wgpu::PipelineCache>,
+) -> PipelineBundle {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ZeroUI SDF Shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -138,7 +157,7 @@ pub fn create_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) -> P
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
-        cache: None,
+        cache,
     });
 
     let tex_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -180,7 +199,7 @@ pub fn create_pipelines(device: &wgpu::Device, format: wgpu::TextureFormat) -> P
         depth_stencil: None,
         multisample: wgpu::MultisampleState::default(),
         multiview: None,
-        cache: None,
+        cache,
     });
 
     PipelineBundle {
@@ -212,6 +231,9 @@ pub struct GpuRenderer {
     quad_scratch: Vec<QuadInstance>,
     wire_scratch: Vec<QuadInstance>,
     text_scratch: Vec<TexInstance>,
+    layer_scratch: Vec<i16>,
+    quad_ranges: Vec<(i16, std::ops::Range<u32>)>,
+    text_ranges: Vec<(i16, std::ops::Range<u32>)>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
 }
@@ -262,7 +284,10 @@ impl GpuRenderer {
         height: u32,
         vsync: bool,
     ) -> Result<Self, String> {
-        let instance = wgpu::Instance::default();
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            ..Default::default()
+        });
         let surface = instance
             .create_surface(target)
             .map_err(|e| format!("Failed to create wgpu surface: {e}"))?;
@@ -281,10 +306,17 @@ impl GpuRenderer {
         })
         .ok_or_else(|| "No compatible GPU adapter found (including software fallback)".to_string())?;
 
+        let supports_cache = adapter.features().contains(wgpu::Features::PIPELINE_CACHE);
+        let required_features = if supports_cache {
+            wgpu::Features::PIPELINE_CACHE
+        } else {
+            wgpu::Features::empty()
+        };
+
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
                 label: Some("ZeroUI Device"),
-                required_features: wgpu::Features::empty(),
+                required_features,
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
             },
@@ -322,7 +354,32 @@ impl GpuRenderer {
         };
         surface.configure(&device, &config);
 
-        let pipelines = create_pipelines(&device, format);
+        let info = adapter.get_info();
+        let cache_path = std::env::temp_dir().join(format!(
+            "zeroui_pipeline_cache_{:04x}_{:04x}.bin",
+            info.vendor, info.device
+        ));
+        let pipeline_cache = if supports_cache {
+            let cached_bytes = std::fs::read(&cache_path).ok();
+            let desc = wgpu::PipelineCacheDescriptor {
+                label: Some("ZeroUI Pipeline Cache"),
+                data: cached_bytes.as_deref(),
+                fallback: true,
+            };
+            // Safety: `fallback: true` allows wgpu to ignore incompatible blobs safely.
+            Some(unsafe { device.create_pipeline_cache(&desc) })
+        } else {
+            None
+        };
+
+        let pipelines = create_pipelines_with_cache(&device, format, pipeline_cache.as_ref());
+        if let Some(ref pc) = pipeline_cache {
+            if let Some(data) = pc.get_data() {
+                if !data.is_empty() {
+                    let _ = std::fs::write(&cache_path, data);
+                }
+            }
+        }
         let globals_bgl = pipelines.globals_bgl;
         let tex_bind_group_layout = pipelines.tex_bind_group_layout;
         let quad_pipeline = pipelines.quad_pipeline;
@@ -404,6 +461,9 @@ impl GpuRenderer {
             quad_scratch: Vec::with_capacity(512),
             wire_scratch: Vec::with_capacity(128),
             text_scratch: Vec::with_capacity(2048),
+            layer_scratch: Vec::with_capacity(8),
+            quad_ranges: Vec::with_capacity(8),
+            text_ranges: Vec::with_capacity(8),
             images: HashMap::new(),
             next_image_id: 1,
         })
@@ -559,7 +619,10 @@ impl GpuRenderer {
         );
 
         self.quad_scratch.clear();
-        self.quad_scratch.extend(draw_list.quads.iter().map(|q| QuadInstance {
+        self.quad_ranges.clear();
+        self.text_ranges.clear();
+
+        let make_quad = |q: &zero_ui_core::QuadCmd| QuadInstance {
             rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
             bg_color: q.bg_color.to_array(),
             border_color: q.border_color.to_array(),
@@ -570,7 +633,29 @@ impl GpuRenderer {
                 q.clip_rect.h * scale,
             ],
             params: [q.corner_radius * scale, q.border_width * scale, 0.0, 0.0],
-        }));
+        };
+
+        let layered = draw_list.has_layers
+            && draw_list.quad_layers.len() == draw_list.quads.len()
+            && draw_list.text_layers.len() == draw_list.texts.len();
+
+        if layered {
+            collect_sorted_layers(draw_list, &mut self.layer_scratch);
+            for &layer_z in &self.layer_scratch {
+                let start = self.quad_scratch.len() as u32;
+                for (q, &qz) in draw_list.quads.iter().zip(draw_list.quad_layers.iter()) {
+                    if qz == layer_z {
+                        self.quad_scratch.push(make_quad(q));
+                    }
+                }
+                let end = self.quad_scratch.len() as u32;
+                if end > start {
+                    self.quad_ranges.push((layer_z, start..end));
+                }
+            }
+        } else {
+            self.quad_scratch.extend(draw_list.quads.iter().map(make_quad));
+        }
 
         self.wire_scratch.clear();
         self.wire_scratch.extend(draw_list.wireframes.iter().map(|q| QuadInstance {
@@ -590,8 +675,23 @@ impl GpuRenderer {
 
         let t_text = std::time::Instant::now();
         self.text_scratch.clear();
-        for t in &draw_list.texts {
-            text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+        if layered {
+            for &layer_z in &self.layer_scratch {
+                let start = self.text_scratch.len() as u32;
+                for (t, &tz) in draw_list.texts.iter().zip(draw_list.text_layers.iter()) {
+                    if tz == layer_z {
+                        text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+                    }
+                }
+                let end = self.text_scratch.len() as u32;
+                if end > start {
+                    self.text_ranges.push((layer_z, start..end));
+                }
+            }
+        } else {
+            for t in &draw_list.texts {
+                text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+            }
         }
         timings.text_instance_count = self.text_scratch.len();
         timings.text_layout_ms = t_text.elapsed().as_secs_f64() * 1000.0;
@@ -648,13 +748,15 @@ impl GpuRenderer {
             &self.text_scratch,
         );
 
-        let img_vbs: Vec<(ImageHandle, wgpu::Buffer)> = draw_list
+        let img_vbs: Vec<(ImageHandle, i16, wgpu::Buffer)> = draw_list
             .images
             .iter()
-            .filter_map(|img| {
+            .enumerate()
+            .filter_map(|(i, img)| {
                 if !self.images.contains_key(&img.handle) {
                     return None;
                 }
+                let layer_z = draw_list.image_layers.get(i).copied().unwrap_or(0);
                 let inst = TexInstance {
                     rect: [
                         img.rect.x * scale,
@@ -678,7 +780,7 @@ impl GpuRenderer {
                     contents: bytemuck::bytes_of(&inst),
                     usage: wgpu::BufferUsages::VERTEX,
                 });
-                Some((img.handle, vb))
+                Some((img.handle, layer_z, vb))
             })
             .collect();
 
@@ -718,32 +820,73 @@ impl GpuRenderer {
                 occlusion_query_set: None,
             });
 
-            if has_quads {
-                if let Some((ref vb, _)) = self.quad_vb {
-                    pass.set_pipeline(&self.quad_pipeline);
-                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                    pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..self.quad_scratch.len() as u32);
+            if layered {
+                for &layer_z in &self.layer_scratch {
+                    if has_quads {
+                        if let Some((ref vb, _)) = self.quad_vb {
+                            for (rz, range) in &self.quad_ranges {
+                                if *rz == layer_z {
+                                    pass.set_pipeline(&self.quad_pipeline);
+                                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                                    pass.set_vertex_buffer(0, vb.slice(..));
+                                    pass.draw(0..6, range.clone());
+                                }
+                            }
+                        }
+                    }
+                    for (handle, iz, vb) in &img_vbs {
+                        if *iz == layer_z {
+                            if let Some(gpu_img) = self.images.get(handle) {
+                                pass.set_pipeline(&self.tex_pipeline);
+                                pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                                pass.set_bind_group(1, &gpu_img.bind_group, &[]);
+                                pass.set_vertex_buffer(0, vb.slice(..));
+                                pass.draw(0..6, 0..1);
+                            }
+                        }
+                    }
+                    if has_texts {
+                        if let Some((ref vb, _)) = self.text_vb {
+                            for (rz, range) in &self.text_ranges {
+                                if *rz == layer_z {
+                                    pass.set_pipeline(&self.tex_pipeline);
+                                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                                    pass.set_bind_group(1, &self.atlas_bind_group, &[]);
+                                    pass.set_vertex_buffer(0, vb.slice(..));
+                                    pass.draw(0..6, range.clone());
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-
-            for (handle, vb) in &img_vbs {
-                if let Some(gpu_img) = self.images.get(handle) {
-                    pass.set_pipeline(&self.tex_pipeline);
-                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                    pass.set_bind_group(1, &gpu_img.bind_group, &[]);
-                    pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..1);
+            } else {
+                if has_quads {
+                    if let Some((ref vb, _)) = self.quad_vb {
+                        pass.set_pipeline(&self.quad_pipeline);
+                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                        pass.draw(0..6, 0..self.quad_scratch.len() as u32);
+                    }
                 }
-            }
 
-            if has_texts {
-                if let Some((ref vb, _)) = self.text_vb {
-                    pass.set_pipeline(&self.tex_pipeline);
-                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                    pass.set_bind_group(1, &self.atlas_bind_group, &[]);
-                    pass.set_vertex_buffer(0, vb.slice(..));
-                    pass.draw(0..6, 0..self.text_scratch.len() as u32);
+                for (handle, _, vb) in &img_vbs {
+                    if let Some(gpu_img) = self.images.get(handle) {
+                        pass.set_pipeline(&self.tex_pipeline);
+                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        pass.set_bind_group(1, &gpu_img.bind_group, &[]);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+
+                if has_texts {
+                    if let Some((ref vb, _)) = self.text_vb {
+                        pass.set_pipeline(&self.tex_pipeline);
+                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        pass.set_bind_group(1, &self.atlas_bind_group, &[]);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                        pass.draw(0..6, 0..self.text_scratch.len() as u32);
+                    }
                 }
             }
 
