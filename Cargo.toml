@@ -44,6 +44,7 @@ members = [
     "crates/media/zero-image",
     "crates/media/zero-image-ffi",
     "crates/media/zero-ext-codecs",
+    "crates/media/zero-ext-wic",
 
     # Desktop GPU UI Framework (ZeroUI)
     "crates/ui/zero-ui-core",
@@ -88,6 +89,7 @@ default-members = [
     "crates/media/zero-image",
     "crates/media/zero-image-ffi",
     "crates/media/zero-ext-codecs",
+    "crates/media/zero-ext-wic",
     "crates/ui/zero-ui-core",
 ]
 
@@ -118,3 +120,20 @@ zero-graphics-ffi = { path = "crates/media/zero-graphics-ffi" }
 zero-image = { path = "crates/media/zero-image", default-features = false }
 zero-ui-core = { path = "crates/ui/zero-ui-core" }
 zero-ui-render = { path = "crates/ui/zero-ui-render" }
+
+[profile.zext-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.zext-release.package.zero-simd]
+opt-level = 3
+
+[profile.zext-release.package.zero-image]
+opt-level = 3
+
+[profile.zext-release.package.fast_image_resize]
+opt-level = 3

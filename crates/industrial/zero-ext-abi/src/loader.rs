@@ -189,6 +189,10 @@ impl ZextRegistry {
         self.loaded.len()
     }
 
+    pub fn is_loaded(&self, id: &str) -> bool {
+        self.loaded.contains_key(id)
+    }
+
     pub fn supports_extension(&self, ext: &str) -> bool {
         let norm = normalize_ext(ext);
         self.ext_index.contains_key(&norm)

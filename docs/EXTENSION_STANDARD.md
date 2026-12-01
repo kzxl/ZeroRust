@@ -116,5 +116,7 @@ All extensions import `zero-ext-abi` (which provides `#![no_std]`-clean `#[repr(
 ## 7. Reference Implementation
 
 - **Host & Contract**: [`zero-ext-abi`](../crates/industrial/zero-ext-abi) (`ZextRegistry`, `LoadedExtension`, `ZextImageCodecVTable`, `zext_catch_unwind`).
-- **Pro Codec Plugin (`zext.codec.pro`)**: [`zero-ext-codecs`](../crates/media/zero-ext-codecs) compiles `zext_codec_pro.dll` (`11.56 MB` win-x64 release) bundling SVG, JXL, RAW, EXR, PSD, HDR, QOI, TGA, DDS, PNM, and Farbfeld.
-- **Verified Modular `ZView`**: Core `zview.exe` with `ZextCodecHost` compiled in drops to **`6.57 MB` win-x64** and stays at `0` loaded plugin DLLs on startup, lazily loading `zext_codec_pro.dll` only on fallback formats (verified via end-to-end `zview.exe --smoke-test live_test.svg` -> `loaded=true`).
+- **Lean Extension Build Profile (`--profile zext-release`)**: Defined in [`Cargo.toml`](../Cargo.toml) (`opt-level = "s"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, `strip = true`, plus `opt-level = 3` overrides on `zero-simd`, `zero-image`, `fast_image_resize`).
+- **Pro Codec Plugin (`zext.codec.pro`)**: [`zero-ext-codecs`](../crates/media/zero-ext-codecs) compiles `zext_codec_pro.dll` (`5.39 MB` with `zext-release`, down **-53.4%** from `11.56 MB` unoptimized release) bundling SVG, JXL, RAW, EXR, PSD, HDR, QOI, TGA, DDS, PNM, and Farbfeld.
+- **Platform WIC Plugin (`zext.codec.wic`)**: [`zero-ext-wic`](../crates/media/zero-ext-wic) compiles `zext_codec_wic.dll` (**`107 KB`**) enabling `.heic`, `.heif`, `.avif`, and `.jxr` decoding through Windows Imaging Component (`IWICImagingFactory`).
+- **Verified Modular `ZView`**: Core `zview.exe` with `ZextCodecHost` + Settings UI inspector is **`6.57 MB` win-x64**, stays at `0` loaded DLLs (`Idle`) at startup, and lazily loads codecs on demand.

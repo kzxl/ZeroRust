@@ -2,7 +2,7 @@
 
 > **Sovereign Multi-Domain Rust Foundation for [ZeroUniverse](https://github.com/kzxl/ZeroPlatform): Hard Real-Time Industrial & Robotics Control, Edge Networking, SIMD/AI Compute, Multi-Format Imaging, and ZeroUI GPU Desktop Framework.**
 
-[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2038%20Crates-0284c7.svg)](Cargo.toml)
+[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2039%20Crates-0284c7.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![no_std](https://img.shields.io/badge/no__std-compatible-success.svg)](crates/industrial/zero-core)
 
@@ -20,7 +20,7 @@
                                               │ zero-ipc / ZEXT C-ABI / path deps
                                               ▼
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 ZeroRust (5 Domains · 38 Crates)                         │
+│                                 ZeroRust (5 Domains · 39 Crates)                         │
 ├───────────────────────────┬───────────────────────────┬──────────────────────────────────┤
 │   crates/industrial (14)  │      crates/net (10)      │       crates/compute (5)         │
 │ • zero-core / concurrency │ • zero-gateway (L7 proxy) │ • zero-simd (AVX2/NEON kernels)  │
@@ -30,18 +30,18 @@
 │ • zero-modbus / dds / ipc │ • zero-input / tunnel     │                                  │
 │ • zero-ext-abi / zero-d4  │ • zero-zconn (Remote HMI) │                                  │
 ├───────────────────────────┴───────────────────────────┴──────────────────────────────────┤
-│            crates/media (6)            │                crates/ui (3)                    │
-│ • zero-image / zero-ext-codecs (ZEXT)  │ • zero-ui-core (taffy + ZTheme + Canvas/Hit)    │
+│            crates/media (7)            │                crates/ui (3)                    │
+│ • zero-image / ext-codecs / ext-wic    │ • zero-ui-core (taffy + ZTheme + Canvas/Hit)    │
 │ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (4-pipeline wgpu + glyph/SDF)  │
 │ • zero-photo / graphics-ffi / vision   │ • zero-ui (45+ controls + Vector Canvas + Grid) │
 └────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
-> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **36 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
+> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **37 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
 
 ---
 
-## 📦 Crates Overview (38 Crates)
+## 📦 Crates Overview (39 Crates)
 
 ### 1. Industrial, Robotics & Embedded Control (`crates/industrial/` — 14 crates)
 
@@ -87,12 +87,13 @@
 | **[`zero-tensor`](crates/compute/zero-tensor)** | AVX2/FMA GEMM, FlashAttention, quantized GEMV, transformer ops | Edge LLM / numeric acceleration |
 | **[`zero-tinyai`](crates/compute/zero-tinyai)** | Int8 quantized forward pass, Conv1D, anomaly AutoEncoder on vibration FFT | Predictive maintenance on MCU |
 
-### 4. Media, Vision & Imaging (`crates/media/` — 6 crates)
+### 4. Media, Vision & Imaging (`crates/media/` — 7 crates)
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
 | **[`zero-image`](crates/media/zero-image)** | Modular multi-format decoding (`formats-core` default subset or 36+ `formats-all` with `format-svg`/`raw`/`jxl`/`exr`/`psd` feature gates), EXIF, SIMD histogram/swizzle, thumbnails, natural sort, LRU cache | Desktop viewers, slim GUI apps (`6.57 MB` ZView Core+ZEXT / `10.06 MB` Full) |
-| **[`zero-ext-codecs`](crates/media/zero-ext-codecs)** | Lazy-loaded `ZEXT v1` Pro Codec Pack (`cdylib`, `zext.codec.pro`) bundling SVG, JXL, RAW, EXR, PSD, HDR, and specialty decoders | `ZView` Modular Core (`6.57 MB` + `11.56 MB` on-demand DLL) |
+| **[`zero-ext-codecs`](crates/media/zero-ext-codecs)** | Lazy-loaded `ZEXT v1` Pro Codec Pack (`cdylib`, `zext.codec.pro`) bundling SVG, JXL, RAW, EXR, PSD, HDR, and specialty decoders | `ZView` Modular Core (`6.57 MB` + `5.39 MB` `--profile zext-release` DLL) |
+| **[`zero-ext-wic`](crates/media/zero-ext-wic)** | Ultra-lightweight Windows WIC `ZEXT v1` plugin (`zext.codec.wic`) decoding `.heic`, `.heif`, `.avif`, and `.jxr` via OS/Store codecs | Windows `ZView` & desktop hosts (`107 KB` `--profile zext-release` DLL) |
 | **[`zero-image-ffi`](crates/media/zero-image-ffi)** | Cross-platform C-ABI bridge (`zi_*`, `zero_image.dll`) | .NET P/Invoke (`ZView`), C/C++ hosts |
 | **[`zero-vision`](crates/media/zero-vision)** | Embedded vision: Otsu thresholding, Sobel edges, Connected Component Labeling / blobs | Industrial sorting, PCB inspection |
 | **[`zero-photo`](crates/media/zero-photo)** | Computational photography, film simulations, tone curves, visual RAW filters | Desktop photography pipelines |
