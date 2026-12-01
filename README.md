@@ -326,6 +326,7 @@ See [`crates/ui/zero-ui/README.md`](crates/ui/zero-ui/README.md) for the complet
 2. **`#![no_std]` First**: Fundamental algorithms and data structures run on bare-metal microcontrollers without operating system overhead.
 3. **Safety & Zero Panic**: Rigorous error modeling via explicit Rust `Result<T, E>`.
 4. **Symbiosis with ZeroUniverse**: Operates directly in tandem with `ZeroPlatform`'s high-level orchestrator.
+5. **Canonical Desktop App Standard (`ZeroApps`)**: All pure-Rust desktop apps built on `ZeroUI` follow [`docs/DESKTOP_APP_ARCHITECTURE.md`](docs/DESKTOP_APP_ARCHITECTURE.md) (4-layer MVU, algebraic state, panic-free lints, and lean release packaging).
 
 ---
 

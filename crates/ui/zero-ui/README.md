@@ -44,16 +44,16 @@ ZeroUI supports four customization layers without writing custom shaders:
 
 ---
 
-## Partial-View Code Organization
+## Recommended App Architecture (4-Layer MVU)
 
-For large screens, split `impl MyApp { fn view_*(...) -> Element }` across focused files (matching C# `partial class` ergonomics without macros). See [`examples/zview_mini`](examples/zview_mini):
+All production desktop apps built on `zero-ui` MUST follow the canonical [`DESKTOP_APP_ARCHITECTURE.md`](../../../docs/DESKTOP_APP_ARCHITECTURE.md) standard (modeled after `ZeroApps/ZView`):
 
-- `main.rs`: state, event handling, root layout assembly
-- `titlebar.rs`: window bar & theme toggle
-- `toolbar.rs`: navigation, zoom presets, panel toggle
-- `viewport.rs`: GPU image surface with zoom/pan
-- `exif_drawer.rs`: metadata key-value inspector & 48-bar histogram
-- `statusbar.rs`: image dimensions, latency, live node/culling/FPS counters
+- `src/platform/`: OS integration, config persistence, localization tables (`i18n`)
+- `src/engine/`: Non-blocking background workers (`zero-concurrency`), caches, domain math
+- `src/app/`: Algebraic state ADTs (`enum`), typed `enum AppCommand`, pure keybindings, MVU `update`
+- `src/ui/`: Pure declarative views `(&App, &UiContext) -> Element` and reusable `ZWidget` components
+
+For a compact single-crate walkthrough demonstrating partial view splitting across 6 files, see [`examples/zview_mini`](examples/zview_mini).
 
 ---
 
