@@ -93,12 +93,26 @@ strip = true
 opt-level = 3
 [profile.release.package.zero-image]
 opt-level = 3
+[profile.release.package.fast_image_resize]
+opt-level = 3
 ```
 
 #### Workspace Feature Discipline
-- **OS-Scoped GPU Backends**: In `zero-ui-render`, disable unused `wgpu` backends via `default-features = false` and enable per-target backends (Windows: `dx12` + `wgsl`; Linux: `vulkan`; macOS: `metal`; optional `vulkan-fallback` feature) so single binaries do not statically embed unused shader translators and Vulkan/GLES bindings.
-- **Opt-In Media Codecs**: Gate heavy codecs in `zero-image` behind granular features (`formats-core` default for `png`/`jpeg`/`webp`/`gif`/`bmp`/`ico`/`tiff`, with opt-in features for `format-svg`, `format-raw`, `format-jxl`, `format-exr`, `format-psd`, or `formats-all`).
-- **Zero Crate Duplication**: Run `cargo tree --duplicates` before releasing a new app and align shared transitive dependencies (such as `fontdb`, `rustybuzz`, `ttf-parser`, `windows`, `png`, `gif`).
+- **OS-Scoped GPU Backends**: In `zero-ui-render`, `wgpu` sets `default-features = false` + `features = ["wgsl"]` and enables target backends only for the active OS (Windows: `dx12`, retaining Vulkan-first + DX12/WARP fallback; macOS: `metal`), stripping unused cross-OS backends and `webgpu` (`naga/wgsl-out`).
+- **Modular `zero-image` Codec Features**: Heavy decoders in `zero-image` (`default = ["formats-all"]`) are split into opt-in features:
+  - `formats-core`: `bmp`, `gif`, `ico`, `jpeg`, `png`, `tiff`, `webp` + EXIF & RAW embedded JPEG preview
+  - `formats-extra`: `dds`, `ff`, `hdr`, `pnm`, `qoi`, `tga`
+  - Individual heavy decoders: `format-svg` (`resvg`), `format-raw` (`rawloader`), `format-jxl` (`jxl-oxide`), `format-exr` (`image/exr`), `format-psd` (`psd`)
+  - `formats-all`: enables all codecs (`ZView` default full workstation build)
+- **Zero Crate Duplication**: Audit `cargo tree --duplicates`. Disabling `format-svg` in Core builds eliminates transitive duplicates from `resvg` (`fontdb 0.23`, `rustybuzz 0.20`, `ttf-parser 0.25`, `png 0.17`, `gif 0.13`, `zune-jpeg 0.4`).
+
+#### Verified Binary Size Benchmark (`ZView` win-x64 release)
+
+| Build Configuration | Features & Profile | Output Size | Delta vs Baseline | Smoke Test (`assets/app.png`) |
+| --- | --- | --- | --- | --- |
+| **Baseline** | `opt-level = 3`, `lto = "thin"`, all codecs | `16.14 MB` | — | Pass |
+| **Full Optimized** *(default)* | `formats-all`, `opt-level = "s"`, Fat LTO, `panic = "abort"`, OS-scoped `wgpu`, `opt-level = 3` SIMD hot paths | **`10.06 MB`** | **-37.7% (-6.08 MB)** | `loaded=true` (`nodes=107`) |
+| **Core Edition** (`--no-default-features`) | `formats-core` + EXIF/RAW JPEG preview, Fat LTO, `panic = "abort"`, OS-scoped `wgpu` | **`6.48 MB`** | **-59.9% (-9.66 MB)** | `loaded=true` (`nodes=107`) |
 
 #### Distribution & Shared Library Decision Matrix
 Rust lacks a stable Rust-level ABI and relies on LTO + monomorphization, so library splitting follows strict trade-offs:

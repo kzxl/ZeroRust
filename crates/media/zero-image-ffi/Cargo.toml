@@ -12,5 +12,5 @@ name = "zero_image"
 crate-type = ["cdylib", "staticlib"]
 
 [dependencies]
-zero-image = { workspace = true }
+zero-image = { workspace = true, features = ["formats-all"] }
 serde_json = "1"

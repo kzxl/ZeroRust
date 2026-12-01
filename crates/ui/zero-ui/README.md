@@ -55,6 +55,9 @@ All production desktop apps built on `zero-ui` MUST follow the canonical [`DESKT
 
 For a compact single-crate walkthrough demonstrating partial view splitting across 6 files, see [`examples/zview_mini`](examples/zview_mini).
 
+### Slim Binary Defaults
+`zero-ui` and `zero-ui-render` depend on `zero-image` with `default-features = false, features = ["formats-core"]` (BMP, GIF, ICO, JPEG, PNG, TIFF, WebP + EXIF) and target-scoped `wgpu` features (`dx12` + `wgsl` on Windows, `metal` + `wgsl` on macOS). Apps that require full 36+ format support can opt into `zero-ui/formats-all` or individual `zero-image/format-*` features (see `A6` in [`DESKTOP_APP_ARCHITECTURE.md`](../../../docs/DESKTOP_APP_ARCHITECTURE.md): `6.48 MB` Core vs `10.06 MB` Full release binary on `ZView`).
+
 ---
 
 ## Runnable Examples & Benchmarks

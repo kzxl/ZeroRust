@@ -81,6 +81,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(all(feature = "format-svg", feature = "formats-extra"))]
     #[test]
     fn decode_svg_and_qoi_formats() {
         let dir = temp_dir("svg_qoi");

@@ -7,10 +7,13 @@ license.workspace = true
 repository.workspace = true
 description = "Sovereign cross-platform Rust desktop UI framework (winit + wgpu SDF + taffy + cosmic-text + zero-image)"
 
+[features]
+formats-all = ["zero-image/formats-all"]
+
 [dependencies]
 zero-ui-core = { workspace = true }
 zero-ui-render = { workspace = true }
-zero-image = { workspace = true }
+zero-image = { workspace = true, features = ["formats-core"] }
 winit = "0.30"
 rfd = "0.15"
 accesskit = "0.25"

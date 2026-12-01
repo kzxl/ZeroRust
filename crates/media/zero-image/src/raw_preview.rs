@@ -123,71 +123,93 @@ pub fn decode_raw_to_rgba8(bytes: &[u8], prefer_largest_preview: bool) -> Result
         }
     }
 
-    // Fallback: rawloader full sensor decode with simple bilinear demosaic + sRGB gamma
-    let raw = rawloader::decode(&mut Cursor::new(bytes)).map_err(|e| format!("RAW decode failed: {e}"))?;
-    let w = raw.width;
-    let h = raw.height;
-    if w == 0 || h == 0 {
-        return Err("RAW image has zero dimensions".to_string());
+    #[cfg(not(feature = "format-raw"))]
+    {
+        Err("RAW sensor demosaic disabled (enable feature `format-raw`)".to_string())
     }
 
-    let data_f32: Vec<f32> = match raw.data {
-        rawloader::RawImageData::Integer(ref v) => {
-            let black = raw.blacklevels[0] as f32;
-            let white = (raw.whitelevels[0] as f32 - black).max(1.0);
-            v.iter().map(|&px| ((px as f32 - black) / white).clamp(0.0, 1.0)).collect()
+    #[cfg(feature = "format-raw")]
+    {
+        // Fallback: rawloader full sensor decode with simple bilinear demosaic + sRGB gamma
+        let raw =
+            rawloader::decode(&mut Cursor::new(bytes)).map_err(|e| format!("RAW decode failed: {e}"))?;
+        let w = raw.width;
+        let h = raw.height;
+        if w == 0 || h == 0 {
+            return Err("RAW image has zero dimensions".to_string());
         }
-        rawloader::RawImageData::Float(ref v) => {
-            let black = raw.blacklevels[0] as f32;
-            let white = (raw.whitelevels[0] as f32 - black).max(1.0);
-            v.iter().map(|&px| ((px - black) / white).clamp(0.0, 1.0)).collect()
-        }
-    };
 
-    let cpp = raw.cpp.max(1);
-    let mut out = vec![255u8; w * h * 4];
-
-    if cpp >= 3 && data_f32.len() >= w * h * cpp {
-        for i in 0..(w * h) {
-            let base = i * cpp;
-            let o = i * 4;
-            out[o] = linear_to_srgb_u8(data_f32[base]);
-            out[o + 1] = linear_to_srgb_u8(data_f32[base + 1]);
-            out[o + 2] = linear_to_srgb_u8(data_f32[base + 2]);
-        }
-    } else if data_f32.len() >= w * h {
-        // Simple 2x2 Bayer / monochrome preview reconstruction
-        let wb = raw.wb_coeffs;
-        let r_gain = if wb[0] > 0.0 && wb[1] > 0.0 { wb[0] / wb[1] } else { 1.4 };
-        let b_gain = if wb[2] > 0.0 && wb[1] > 0.0 { wb[2] / wb[1] } else { 1.3 };
-
-        for y in 0..h {
-            for x in 0..w {
-                let idx = y * w + x;
-                let ym = y.min(h.saturating_sub(2));
-                let xm = x.min(w.saturating_sub(2));
-                let p00 = data_f32[ym * w + xm];
-                let p01 = data_f32[ym * w + xm + 1];
-                let p10 = data_f32[(ym + 1) * w + xm];
-                let p11 = data_f32[(ym + 1) * w + xm + 1];
-
-                let r = (p00 * r_gain).clamp(0.0, 1.0);
-                let g = ((p01 + p10) * 0.5).clamp(0.0, 1.0);
-                let b = (p11 * b_gain).clamp(0.0, 1.0);
-
-                let o = idx * 4;
-                out[o] = linear_to_srgb_u8(r);
-                out[o + 1] = linear_to_srgb_u8(g);
-                out[o + 2] = linear_to_srgb_u8(b);
+        let data_f32: Vec<f32> = match raw.data {
+            rawloader::RawImageData::Integer(ref v) => {
+                let black = raw.blacklevels[0] as f32;
+                let white = (raw.whitelevels[0] as f32 - black).max(1.0);
+                v.iter()
+                    .map(|&px| ((px as f32 - black) / white).clamp(0.0, 1.0))
+                    .collect()
             }
-        }
-    } else {
-        return Err("Unsupported RAW pixel layout".to_string());
-    }
+            rawloader::RawImageData::Float(ref v) => {
+                let black = raw.blacklevels[0] as f32;
+                let white = (raw.whitelevels[0] as f32 - black).max(1.0);
+                v.iter()
+                    .map(|&px| ((px - black) / white).clamp(0.0, 1.0))
+                    .collect()
+            }
+        };
 
-    Ok((w as u32, h as u32, out))
+        let cpp = raw.cpp.max(1);
+        let mut out = vec![255u8; w * h * 4];
+
+        if cpp >= 3 && data_f32.len() >= w * h * cpp {
+            for i in 0..(w * h) {
+                let base = i * cpp;
+                let o = i * 4;
+                out[o] = linear_to_srgb_u8(data_f32[base]);
+                out[o + 1] = linear_to_srgb_u8(data_f32[base + 1]);
+                out[o + 2] = linear_to_srgb_u8(data_f32[base + 2]);
+            }
+        } else if data_f32.len() >= w * h {
+            // Simple 2x2 Bayer / monochrome preview reconstruction
+            let wb = raw.wb_coeffs;
+            let r_gain = if wb[0] > 0.0 && wb[1] > 0.0 {
+                wb[0] / wb[1]
+            } else {
+                1.4
+            };
+            let b_gain = if wb[2] > 0.0 && wb[1] > 0.0 {
+                wb[2] / wb[1]
+            } else {
+                1.3
+            };
+
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = y * w + x;
+                    let ym = y.min(h.saturating_sub(2));
+                    let xm = x.min(w.saturating_sub(2));
+                    let p00 = data_f32[ym * w + xm];
+                    let p01 = data_f32[ym * w + xm + 1];
+                    let p10 = data_f32[(ym + 1) * w + xm];
+                    let p11 = data_f32[(ym + 1) * w + xm + 1];
+
+                    let r = (p00 * r_gain).clamp(0.0, 1.0);
+                    let g = ((p01 + p10) * 0.5).clamp(0.0, 1.0);
+                    let b = (p11 * b_gain).clamp(0.0, 1.0);
+
+                    let o = idx * 4;
+                    out[o] = linear_to_srgb_u8(r);
+                    out[o + 1] = linear_to_srgb_u8(g);
+                    out[o + 2] = linear_to_srgb_u8(b);
+                }
+            }
+        } else {
+            return Err("Unsupported RAW pixel layout".to_string());
+        }
+
+        Ok((w as u32, h as u32, out))
+    }
 }
 
+#[cfg(feature = "format-raw")]
 #[inline]
 fn linear_to_srgb_u8(v: f32) -> u8 {
     let clamped = v.clamp(0.0, 1.0);

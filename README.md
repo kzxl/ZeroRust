@@ -90,7 +90,7 @@
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
-| **[`zero-image`](crates/media/zero-image)** | Multi-format decoding (36+ formats + RAW/EXIF), SIMD histogram/swizzle, thumbnails, natural sort, LRU cache | Desktop viewers, ZView native engine |
+| **[`zero-image`](crates/media/zero-image)** | Modular multi-format decoding (`formats-core` default subset or 36+ `formats-all` with `format-svg`/`raw`/`jxl`/`exr`/`psd` feature gates), EXIF, SIMD histogram/swizzle, thumbnails, natural sort, LRU cache | Desktop viewers, slim GUI apps (`6.48 MB` ZView Core / `10.06 MB` Full) |
 | **[`zero-image-ffi`](crates/media/zero-image-ffi)** | Cross-platform C-ABI bridge (`zi_*`, `zero_image.dll`) | .NET P/Invoke (`ZView`), C/C++ hosts |
 | **[`zero-vision`](crates/media/zero-vision)** | Embedded vision: Otsu thresholding, Sobel edges, Connected Component Labeling / blobs | Industrial sorting, PCB inspection |
 | **[`zero-photo`](crates/media/zero-photo)** | Computational photography, film simulations, tone curves, visual RAW filters | Desktop photography pipelines |
@@ -102,7 +102,7 @@
 | :--- | :--- | :--- |
 | **[`zero-ui-core`](crates/ui/zero-ui-core)** | Retained flat-arena `UiTree`, `taffy` Flexbox/Grid/Wrap layout, Living Slate `ZTheme` (`Density`, geometry/focus tokens), state styles (`hover_border`, `focus_ring`, `.bg_gradient()`), 2D `CanvasPainter` vector ops, `CustomPaint`/`PaintCtx`, analytical `HitRegion` (`.hit_circle()`, `.hit_ring()`, `.hit_rounded()`, `.hit_test_fn()`), `ZWidget` trait, `Tween`/`Spring`, `action_id`, `.portal()`, zero-Taffy scroll, viewport culling, reverse paint-order hit-testing | Desktop UI layout & headless CI tests |
 | **[`zero-ui-render`](crates/ui/zero-ui-render)** | 4-pipeline instanced `wgpu` renderer (pixel-edge snapped SDF rounded-rect with linear gradients/shadows/per-side borders/rounded clip + analytical 2D SDF vector canvas pipeline for line/circle/arc/ring/quadratic Bézier/rounded-rect + mipmapped image pipeline with in-place handle reuse/channel isolation/checkerboard + dedicated Nearest-sampled crisp glyph pipeline with dual-polarity sRGB stem compensation), cached `cosmic-text` shaper with O(1) ellipsis cache & `2048x2048` R8Unorm atlas, O(N) layer batching | Cross-platform GPU rendering |
-| **[`zero-ui`](crates/ui/zero-ui)** | Declarative builder, `ZWidget` & deep customization (`ZButton`, `ZCard`, `InputStyle`, `z_text_input_styled`, `z_data_grid_row_cells`, `z_tree_view_custom`), 2D vector widgets (`z_canvas`, `z_radial_gauge`, `z_sparkline`, `z_sparkline_auto`, `z_donut_chart`, `z_knob`), frameless chrome (`z_window_titlebar`, `request_redraw_after`), `TextInputState` & multi-line `TextAreaState`, 45+ controls, AccessKit UIA, 10k virtual DataGrid, `rfd` dialogs, partial-style views | Native GPU desktop apps (`zview_mini`, galleries) |
+| **[`zero-ui`](crates/ui/zero-ui)** | Declarative builder, `ZWidget` & deep customization (`ZButton`, `ZCard`, `InputStyle`, `z_text_input_styled`, `z_data_grid_row_cells`, `z_tree_view_custom`), 2D vector widgets (`z_canvas`, `z_radial_gauge`, `z_sparkline`, `z_sparkline_auto`, `z_donut_chart`, `z_knob`), frameless chrome (`z_window_titlebar`, `request_redraw_after`), `TextInputState` & multi-line `TextAreaState`, 45+ controls, AccessKit UIA, 10k virtual DataGrid, `rfd` dialogs, slim `formats-core` imaging default (opt-in `formats-all`) | Native GPU desktop apps (`ZView`, `zview_mini`, galleries) |
 
 ---
 

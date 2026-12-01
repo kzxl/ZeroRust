@@ -3,11 +3,15 @@ use crate::exif::{extract_metadata_from_bytes, read_exif_orientation, ImageMetad
 use crate::formats::{detect_format, ImageFormatKind};
 use crate::raw_preview::decode_raw_to_rgba8;
 use image::{DynamicImage, ImageFormat, ImageReader};
+#[cfg(feature = "format-jxl")]
 use jxl_oxide::JxlImage;
 #[cfg(not(target_os = "windows"))]
 use memmap2::Mmap;
+#[cfg(feature = "format-psd")]
 use psd::Psd;
+#[cfg(feature = "format-svg")]
 use resvg::tiny_skia;
+#[cfg(feature = "format-svg")]
 use resvg::usvg;
 use std::fs::File;
 use std::io::{Cursor, Read};
@@ -194,13 +198,22 @@ pub(crate) fn decode_bytes_to_bgra(
             Ok((w, h, bgra, false))
         }
         ImageFormatKind::Psd => {
-            let psd = Psd::from_bytes(bytes)
-                .map_err(|e| DecodeError::DecodeFailed(format!("PSD parse error: {e}")))?;
-            let w = psd.width();
-            let h = psd.height();
-            let mut rgba = psd.rgba();
-            rgba_to_bgra_in_place(&mut rgba);
-            Ok((w, h, rgba, true))
+            #[cfg(feature = "format-psd")]
+            {
+                let psd = Psd::from_bytes(bytes)
+                    .map_err(|e| DecodeError::DecodeFailed(format!("PSD parse error: {e}")))?;
+                let w = psd.width();
+                let h = psd.height();
+                let mut rgba = psd.rgba();
+                rgba_to_bgra_in_place(&mut rgba);
+                Ok((w, h, rgba, true))
+            }
+            #[cfg(not(feature = "format-psd"))]
+            {
+                Err(DecodeError::Unsupported(
+                    "PSD codec disabled (enable feature `format-psd`)".to_string(),
+                ))
+            }
         }
         ImageFormatKind::CameraRaw => {
             let (w, h, mut rgba) = decode_raw_to_rgba8(bytes, svg_target_max_dim.is_none())
@@ -209,6 +222,16 @@ pub(crate) fn decode_bytes_to_bgra(
             Ok((w, h, rgba, false))
         }
         ImageFormatKind::Exr | ImageFormatKind::Hdr => {
+            if kind == ImageFormatKind::Exr && !cfg!(feature = "format-exr") {
+                return Err(DecodeError::Unsupported(
+                    "OpenEXR codec disabled (enable feature `format-exr`)".to_string(),
+                ));
+            }
+            if kind == ImageFormatKind::Hdr && !cfg!(feature = "formats-extra") {
+                return Err(DecodeError::Unsupported(
+                    "HDR codec disabled (enable feature `formats-extra`)".to_string(),
+                ));
+            }
             let fmt = if kind == ImageFormatKind::Exr {
                 ImageFormat::OpenExr
             } else {
@@ -313,6 +336,14 @@ fn tonemap_reinhard_srgb(linear: f32) -> u8 {
     (srgb * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+#[cfg(not(feature = "format-jxl"))]
+fn decode_jxl_to_bgra(_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), DecodeError> {
+    Err(DecodeError::Unsupported(
+        "JXL codec disabled (enable feature `format-jxl`)".to_string(),
+    ))
+}
+
+#[cfg(feature = "format-jxl")]
 fn decode_jxl_to_bgra(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), DecodeError> {
     let img = JxlImage::builder()
         .read(Cursor::new(bytes))
@@ -372,6 +403,17 @@ fn decode_jxl_to_bgra(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), DecodeError> 
     Ok((w, h, out))
 }
 
+#[cfg(not(feature = "format-svg"))]
+pub(crate) fn decode_svg_to_bgra(
+    _bytes: &[u8],
+    _target_max_dim: Option<u32>,
+) -> Result<(u32, u32, Vec<u8>), DecodeError> {
+    Err(DecodeError::Unsupported(
+        "SVG codec disabled (enable feature `format-svg`)".to_string(),
+    ))
+}
+
+#[cfg(feature = "format-svg")]
 pub(crate) fn decode_svg_to_bgra(
     bytes: &[u8],
     target_max_dim: Option<u32>,

@@ -110,6 +110,6 @@ zero-compute = { path = "crates/compute/zero-compute", default-features = false 
 zero-tensor = { path = "crates/compute/zero-tensor", default-features = false }
 zero-vision = { path = "crates/media/zero-vision", default-features = false }
 zero-graphics-ffi = { path = "crates/media/zero-graphics-ffi" }
-zero-image = { path = "crates/media/zero-image" }
+zero-image = { path = "crates/media/zero-image", default-features = false }
 zero-ui-core = { path = "crates/ui/zero-ui-core" }
 zero-ui-render = { path = "crates/ui/zero-ui-render" }
