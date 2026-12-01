@@ -16,6 +16,32 @@ pub enum ImageFit {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ChannelMode {
+    #[default]
+    Rgba = 0,
+    Red = 1,
+    Green = 2,
+    Blue = 3,
+    Alpha = 4,
+    Luma = 5,
+}
+
+impl ChannelMode {
+    #[inline]
+    pub const fn cycle(self) -> Self {
+        match self {
+            Self::Rgba => Self::Red,
+            Self::Red => Self::Green,
+            Self::Green => Self::Blue,
+            Self::Blue => Self::Alpha,
+            Self::Alpha => Self::Luma,
+            Self::Luma => Self::Rgba,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ImageTransform {
     pub quarter_turns: u8,
     pub flip_h: bool,
@@ -23,6 +49,7 @@ pub struct ImageTransform {
     pub nearest: bool,
     pub pixel_grid: bool,
     pub checkerboard: bool,
+    pub channel: ChannelMode,
 }
 
 impl ImageTransform {
@@ -68,6 +95,7 @@ impl ImageTransform {
             | ((self.nearest as u32) << 5)
             | ((self.pixel_grid as u32) << 6)
             | ((self.checkerboard as u32) << 7)
+            | (((self.channel as u32) & 7) << 8)
     }
 }
 

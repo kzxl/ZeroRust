@@ -8,8 +8,8 @@ pub mod tree;
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
-    box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, Element,
-    ElementKind, ImageFit, ImageTransform,
+    box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, ChannelMode,
+    Element, ElementKind, ImageFit, ImageTransform,
 };
 pub use style::{
     Align, CursorKind, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style,
@@ -560,5 +560,26 @@ mod tests {
         assert!((rect.y - 10.0).abs() < 0.01);
         assert!((rect.w - 160.0).abs() < 0.01);
         assert!((rect.h - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn channel_mode_cycles_and_packs_shader_flags() {
+        let mut t = ImageTransform::default();
+        assert_eq!(t.channel, ChannelMode::Rgba);
+        assert_eq!((t.to_shader_flags() >> 8) & 7, 0);
+
+        let expected = [
+            (ChannelMode::Red, 1),
+            (ChannelMode::Green, 2),
+            (ChannelMode::Blue, 3),
+            (ChannelMode::Alpha, 4),
+            (ChannelMode::Luma, 5),
+            (ChannelMode::Rgba, 0),
+        ];
+        for (mode, bits) in expected {
+            t.channel = t.channel.cycle();
+            assert_eq!(t.channel, mode);
+            assert_eq!((t.to_shader_flags() >> 8) & 7, bits);
+        }
     }
 }

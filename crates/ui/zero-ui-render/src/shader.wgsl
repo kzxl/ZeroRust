@@ -213,12 +213,26 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
         }
         out_color = vec4<f32>(to_output_rgb(in.tint.rgb), cov * in.tint.a);
     } else {
-        if ((in.mode & 128u) != 0u) {
-            let cell = vec2<i32>(floor(in.screen_px / 12.0));
-            let odd = ((cell.x + cell.y) & 1) != 0;
-            let cb = select(0.20, 0.30, odd);
-            let cb_out = to_output_rgb(vec3<f32>(cb, cb, cb));
-            out_color = vec4<f32>(mix(cb_out, out_color.rgb, out_color.a), 1.0);
+        let ch = (in.mode >> 8u) & 7u;
+        if (ch == 0u) {
+            if ((in.mode & 128u) != 0u) {
+                let cell = vec2<i32>(floor(in.screen_px / 12.0));
+                let odd = ((cell.x + cell.y) & 1) != 0;
+                let cb = select(0.20, 0.30, odd);
+                let cb_out = to_output_rgb(vec3<f32>(cb, cb, cb));
+                out_color = vec4<f32>(mix(cb_out, out_color.rgb, out_color.a), 1.0);
+            }
+        } else if (ch == 1u) {
+            out_color = vec4<f32>(vec3<f32>(out_color.r), 1.0);
+        } else if (ch == 2u) {
+            out_color = vec4<f32>(vec3<f32>(out_color.g), 1.0);
+        } else if (ch == 3u) {
+            out_color = vec4<f32>(vec3<f32>(out_color.b), 1.0);
+        } else if (ch == 4u) {
+            out_color = vec4<f32>(to_output_rgb(vec3<f32>(out_color.a)), 1.0);
+        } else if (ch == 5u) {
+            let luma = dot(out_color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+            out_color = vec4<f32>(vec3<f32>(luma), 1.0);
         }
         if ((in.mode & 64u) != 0u && px_per_texel >= 6.0) {
             let f = fract(texel_pos);
