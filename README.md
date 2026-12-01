@@ -31,9 +31,9 @@
 │ • zero-d4 (Canon DryOS)   │ • zero-zconn (Remote HMI) │                                  │
 ├───────────────────────────┴───────────────────────────┴──────────────────────────────────┤
 │            crates/media (5)            │                crates/ui (3)                    │
-│ • zero-image (36+ formats + RAW/EXIF)  │ • zero-ui-core (taffy + ZTheme + state styles)  │
-│ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (3-pipeline wgpu + glyph cache)│
-│ • zero-photo / graphics-ffi / vision   │ • zero-ui (40+ controls + ZButton/ZCard + Grid) │
+│ • zero-image (36+ formats + RAW/EXIF)  │ • zero-ui-core (taffy + ZTheme + Canvas/Hit)    │
+│ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (4-pipeline wgpu + glyph/SDF)  │
+│ • zero-photo / graphics-ffi / vision   │ • zero-ui (45+ controls + Vector Canvas + Grid) │
 └────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
@@ -100,9 +100,9 @@
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
-| **[`zero-ui-core`](crates/ui/zero-ui-core)** | Retained flat-arena `UiTree`, `taffy` Flexbox/Grid/Wrap layout, Living Slate `ZTheme` (`Density`, geometry/focus tokens), state styles (`hover_border`, `focus_ring`, `.bg_gradient()`), `Tween`/`Spring`, `action_id`, `.portal()`, zero-Taffy scroll, viewport culling, reverse paint-order hit-testing | Desktop UI layout & headless CI tests |
-| **[`zero-ui-render`](crates/ui/zero-ui-render)** | 3-pipeline instanced `wgpu` renderer (pixel-edge snapped SDF rounded-rect with linear gradients/shadows/per-side borders/rounded clip + mipmapped image pipeline with in-place handle reuse/channel isolation/checkerboard + dedicated Nearest-sampled crisp glyph pipeline with dual-polarity sRGB stem compensation), cached `cosmic-text` shaper with O(1) ellipsis cache & `2048x2048` R8Unorm atlas, O(N) layer batching | Cross-platform GPU rendering |
-| **[`zero-ui`](crates/ui/zero-ui)** | Declarative builder, deep customization (`ZButton`, `ZCard`, `InputStyle`, `z_data_grid_row_cells`, `z_tree_view_custom`), frameless chrome (`z_window_titlebar`, `request_redraw_after`), `TextInputState` & multi-line `TextAreaState`, 40+ controls, AccessKit UIA, 10k virtual DataGrid, `rfd` dialogs, partial-style views | Native GPU desktop apps (`zview_mini`, galleries) |
+| **[`zero-ui-core`](crates/ui/zero-ui-core)** | Retained flat-arena `UiTree`, `taffy` Flexbox/Grid/Wrap layout, Living Slate `ZTheme` (`Density`, geometry/focus tokens), state styles (`hover_border`, `focus_ring`, `.bg_gradient()`), 2D `CanvasPainter` vector ops, `CustomPaint`/`PaintCtx`, analytical `HitRegion` (`.hit_circle()`, `.hit_ring()`, `.hit_rounded()`, `.hit_test_fn()`), `ZWidget` trait, `Tween`/`Spring`, `action_id`, `.portal()`, zero-Taffy scroll, viewport culling, reverse paint-order hit-testing | Desktop UI layout & headless CI tests |
+| **[`zero-ui-render`](crates/ui/zero-ui-render)** | 4-pipeline instanced `wgpu` renderer (pixel-edge snapped SDF rounded-rect with linear gradients/shadows/per-side borders/rounded clip + analytical 2D SDF vector canvas pipeline for line/circle/arc/ring/quadratic Bézier/rounded-rect + mipmapped image pipeline with in-place handle reuse/channel isolation/checkerboard + dedicated Nearest-sampled crisp glyph pipeline with dual-polarity sRGB stem compensation), cached `cosmic-text` shaper with O(1) ellipsis cache & `2048x2048` R8Unorm atlas, O(N) layer batching | Cross-platform GPU rendering |
+| **[`zero-ui`](crates/ui/zero-ui)** | Declarative builder, `ZWidget` & deep customization (`ZButton`, `ZCard`, `InputStyle`, `z_text_input_styled`, `z_data_grid_row_cells`, `z_tree_view_custom`), 2D vector widgets (`z_canvas`, `z_radial_gauge`, `z_sparkline`, `z_sparkline_auto`, `z_donut_chart`, `z_knob`), frameless chrome (`z_window_titlebar`, `request_redraw_after`), `TextInputState` & multi-line `TextAreaState`, 45+ controls, AccessKit UIA, 10k virtual DataGrid, `rfd` dialogs, partial-style views | Native GPU desktop apps (`zview_mini`, galleries) |
 
 ---
 
@@ -223,7 +223,7 @@ if is_supported_extension("png") {
 
 ### 7. Sovereign GPU Desktop UI with Partial-Style Views (`zero-ui`)
 
-`ZeroUI` uses a declarative Flutter-style parent–child builder backed by a flat retained arena (`taffy`), cached `cosmic-text` shaping, and 3-pipeline instanced `wgpu` SDF/image/glyph rendering. Large screens split cleanly across files using standard Rust multiple `impl` blocks:
+`ZeroUI` uses a declarative Flutter-style parent–child builder (`ZWidget`, `CustomPaint`, analytical `HitRegion`) backed by a flat retained arena (`taffy`), cached `cosmic-text` shaping, and 4-pipeline instanced `wgpu` SDF/vector/image/glyph rendering. Large screens split cleanly across files using standard Rust multiple `impl` blocks:
 
 ```rust
 use zero_ui::{
