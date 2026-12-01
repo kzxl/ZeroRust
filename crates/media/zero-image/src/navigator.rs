@@ -2,7 +2,7 @@ use crate::formats::is_supported_extension;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,4 +190,87 @@ pub fn scan_directory(dir: &Path, sort_by: SortBy, sort_dir: SortDirection) -> V
     });
 
     entries
+}
+
+/// Fast directory scan returning sorted image paths without issuing `metadata()` syscalls
+/// when sorting by [`SortBy::Name`] or [`SortBy::Extension`].
+pub fn scan_directory_fast(
+    dir: &Path,
+    sort_by: SortBy,
+    sort_dir: SortDirection,
+) -> Vec<PathBuf> {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let needs_stat = matches!(sort_by, SortBy::DateModified | SortBy::FileSize);
+    struct FastEntry {
+        path: PathBuf,
+        file_name: String,
+        ext: String,
+        size: u64,
+        modified_ms: i64,
+    }
+
+    let mut entries = Vec::new();
+    for entry in read_dir.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+
+        let path = entry.path();
+        let Some(ext_os) = path.extension() else {
+            continue;
+        };
+        let ext_raw = ext_os.to_string_lossy();
+        let ext = format!(".{}", ext_raw.to_ascii_lowercase());
+        if !is_supported_extension(&ext) {
+            continue;
+        }
+
+        let (size, modified_ms) = if needs_stat {
+            let meta = entry.metadata().ok();
+            let sz = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+            let mtime = meta
+                .as_ref()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64)
+                .unwrap_or(0);
+            (sz, mtime)
+        } else {
+            (0, 0)
+        };
+
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        entries.push(FastEntry {
+            path,
+            file_name,
+            ext,
+            size,
+            modified_ms,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        let ord = match sort_by {
+            SortBy::Name => natural_cmp(&a.file_name, &b.file_name),
+            SortBy::DateModified => a.modified_ms.cmp(&b.modified_ms),
+            SortBy::FileSize => a.size.cmp(&b.size),
+            SortBy::Extension => a
+                .ext
+                .cmp(&b.ext)
+                .then_with(|| natural_cmp(&a.file_name, &b.file_name)),
+        };
+        if sort_dir == SortDirection::Descending {
+            ord.reverse()
+        } else {
+            ord
+        }
+    });
+
+    entries.into_iter().map(|e| e.path).collect()
 }

@@ -14,6 +14,7 @@ use zero_ui_render::{GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
 
 pub(super) enum UserEvent {
     AccessKit(accesskit_winit::Event),
+    Wake,
 }
 
 impl From<accesskit_winit::Event> for UserEvent {
@@ -122,7 +123,7 @@ impl<A: ZApplication> RunnerState<A> {
                 gpu.remove_image(h);
             }
             for u in self.ctx.pending_uploads.drain(..) {
-                gpu.upload_bgra_with_handle(u.handle, u.width, u.height, &u.bgra);
+                gpu.upload_bgra_with_handle(u.handle, u.width, u.height, u.pixels.as_slice());
             }
         }
         if let (Some(win), Some(t)) = (&self.window, self.ctx.pending_title.take()) {
@@ -199,7 +200,17 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
     }
 
     fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
-        let UserEvent::AccessKit(ak) = event;
+        let ak = match event {
+            UserEvent::AccessKit(ak) => ak,
+            UserEvent::Wake => {
+                self.app.update(AppEvent::Wake, &mut self.ctx);
+                self.flush_gpu_resources();
+                self.layout_dirty = true;
+                self.a11y_dirty = true;
+                self.request_redraw();
+                return;
+            }
+        };
         match ak.window_event {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
                 self.a11y_active = true;
@@ -506,7 +517,10 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         .build()
         .map_err(|e| format!("EventLoop error: {e}"))?;
     let event_proxy = event_loop.create_proxy();
-    let ctx = UiContext::new(ZTheme::clean_light());
+    let mut ctx = UiContext::new(ZTheme::clean_light());
+    ctx.waker = super::UiWaker {
+        proxy: Some(event_proxy.clone()),
+    };
     let mut state = RunnerState {
         title: opts.title,
         init_width: opts.width,

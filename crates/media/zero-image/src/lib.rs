@@ -15,7 +15,9 @@ pub use decoder::{
 };
 pub use exif::{extract_metadata_from_bytes, ImageMetadata};
 pub use formats::{detect_format, is_supported_extension, ImageFormatKind, SUPPORTED_EXTENSIONS};
-pub use navigator::{natural_cmp, scan_directory, DirFileEntry, SortBy, SortDirection};
+pub use navigator::{
+    natural_cmp, scan_directory, scan_directory_fast, DirFileEntry, SortBy, SortDirection,
+};
 pub use thumbnail::decode_thumbnail;
 
 #[cfg(test)]
@@ -127,6 +129,24 @@ mod tests {
 
         let entries = scan_directory(&dir, SortBy::Name, SortDirection::Ascending);
         let names: Vec<_> = entries.iter().map(|e| e.file_name.as_str()).collect();
+        assert_eq!(names, vec!["a1.svg", "a2.jpg", "a10.png"]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scan_directory_fast_matches_natural_order() {
+        let dir = temp_dir("scan_fast");
+        std::fs::write(dir.join("a10.png"), b"x").unwrap();
+        std::fs::write(dir.join("a2.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("a1.svg"), b"x").unwrap();
+        std::fs::write(dir.join("ignore.txt"), b"x").unwrap();
+
+        let fast = scan_directory_fast(&dir, SortBy::Name, SortDirection::Ascending);
+        let names: Vec<_> = fast
+            .iter()
+            .filter_map(|p| p.file_name().and_then(|n| n.to_str()))
+            .collect();
         assert_eq!(names, vec!["a1.svg", "a2.jpg", "a10.png"]);
 
         let _ = std::fs::remove_dir_all(&dir);

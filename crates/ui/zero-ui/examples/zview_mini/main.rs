@@ -104,7 +104,8 @@ impl ZApplication for ZViewMiniApp {
             AppEvent::TextInput(_)
             | AppEvent::ImePreedit { .. }
             | AppEvent::ImeCommit(_)
-            | AppEvent::FrameRendered { .. } => {}
+            | AppEvent::FrameRendered { .. }
+            | AppEvent::Wake => {}
         }
     }
 

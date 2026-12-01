@@ -6,7 +6,7 @@ pub mod widgets;
 pub use a11y::A11yDiffCache;
 pub use app::{
     run, run_headless_smoke_test, run_with_options, AppEvent, FrameProfile, KeyModifiers,
-    RunOptions, StartupProfile, UiContext, ZApplication,
+    RunOptions, StartupProfile, UiContext, UiWaker, ZApplication,
 };
 pub use widgets::{
     z_alert, z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary,

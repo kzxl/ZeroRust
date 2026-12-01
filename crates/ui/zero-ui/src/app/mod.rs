@@ -1,8 +1,10 @@
 mod runner;
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use winit::event_loop::EventLoopProxy;
 use winit::keyboard::KeyCode;
-use zero_image::PixelBuffer;
+use zero_image::{DecodedImage, PixelBuffer};
 use zero_ui_core::{
     ActionId, DrawList, Element, ImageHandle, Rect, TextMeasurer, UiTree, ZTheme,
 };
@@ -46,13 +48,44 @@ pub enum AppEvent {
     MouseDrag { dx: f32, dy: f32 },
     DroppedFile(PathBuf),
     FrameRendered { frame_index: u64, frame_ms: f64 },
+    Wake,
+}
+
+#[derive(Clone, Default)]
+pub struct UiWaker {
+    proxy: Option<EventLoopProxy<runner::UserEvent>>,
+}
+
+impl UiWaker {
+    pub fn wake(&self) {
+        if let Some(ref proxy) = self.proxy {
+            let _ = proxy.send_event(runner::UserEvent::Wake);
+        }
+    }
+}
+
+pub(super) enum UploadPixels {
+    Owned(Vec<u8>),
+    SharedDecoded(Arc<DecodedImage>),
+    SharedBuffer(Arc<PixelBuffer>),
+}
+
+impl UploadPixels {
+    #[inline]
+    pub(super) fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Owned(v) => v.as_slice(),
+            Self::SharedDecoded(d) => d.buffer.bgra_pixels.as_slice(),
+            Self::SharedBuffer(b) => b.bgra_pixels.as_slice(),
+        }
+    }
 }
 
 pub(super) struct PendingUpload {
     pub(super) handle: ImageHandle,
     pub(super) width: u32,
     pub(super) height: u32,
-    pub(super) bgra: Vec<u8>,
+    pub(super) pixels: UploadPixels,
 }
 
 pub struct UiContext {
@@ -72,6 +105,7 @@ pub struct UiContext {
     pub(super) pending_uploads: Vec<PendingUpload>,
     pub(super) pending_removals: Vec<ImageHandle>,
     pub(super) pending_title: Option<String>,
+    pub(super) waker: UiWaker,
 }
 
 impl Default for UiContext {
@@ -99,7 +133,12 @@ impl UiContext {
             pending_uploads: Vec::new(),
             pending_removals: Vec::new(),
             pending_title: None,
+            waker: UiWaker::default(),
         }
+    }
+
+    pub fn waker(&self) -> UiWaker {
+        self.waker.clone()
     }
 
     pub fn set_continuous_redraw(&mut self, enabled: bool) {
@@ -126,7 +165,33 @@ impl UiContext {
             handle,
             width: buffer.width,
             height: buffer.height,
-            bgra: buffer.bgra_pixels.clone(),
+            pixels: UploadPixels::Owned(buffer.bgra_pixels.clone()),
+        });
+        handle
+    }
+
+    /// Zero-copy GPU upload directly from a shared [`DecodedImage`] buffer.
+    pub fn upload_decoded_arc(&mut self, decoded: Arc<DecodedImage>) -> ImageHandle {
+        let handle = ImageHandle(self.next_handle_id);
+        self.next_handle_id += 1;
+        self.pending_uploads.push(PendingUpload {
+            handle,
+            width: decoded.buffer.width,
+            height: decoded.buffer.height,
+            pixels: UploadPixels::SharedDecoded(decoded),
+        });
+        handle
+    }
+
+    /// Zero-copy GPU upload directly from a shared [`PixelBuffer`].
+    pub fn upload_buffer_arc(&mut self, buffer: Arc<PixelBuffer>) -> ImageHandle {
+        let handle = ImageHandle(self.next_handle_id);
+        self.next_handle_id += 1;
+        self.pending_uploads.push(PendingUpload {
+            handle,
+            width: buffer.width,
+            height: buffer.height,
+            pixels: UploadPixels::SharedBuffer(buffer),
         });
         handle
     }
