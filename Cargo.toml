@@ -137,3 +137,9 @@ opt-level = 3
 
 [profile.zext-release.package.fast_image_resize]
 opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

@@ -3856,7 +3856,6 @@ dependencies = [
  "document-features",
  "js-sys",
  "log",
- "naga",
  "parking_lot",
  "profiling",
  "raw-window-handle",
@@ -4523,6 +4522,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "zero-concurrency"
+version = "0.1.0"
+
+[[package]]
 name = "zero-core"
 version = "0.1.0"
 
@@ -4564,6 +4567,32 @@ version = "0.1.0"
 dependencies = [
  "zero-bus",
  "zero-core",
+]
+
+[[package]]
+name = "zero-ext-abi"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "zero-ext-codecs"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "zero-ext-abi",
+ "zero-image",
+]
+
+[[package]]
+name = "zero-ext-wic"
+version = "0.1.0"
+dependencies = [
+ "windows 0.62.2",
+ "zero-ext-abi",
 ]
 
 [[package]]
