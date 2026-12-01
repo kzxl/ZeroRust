@@ -1,5 +1,9 @@
 use crate::widgets::buttons::z_button_secondary;
-use zero_ui_core::{box_el, col, row, text, ActionId, Color, Element, ZTheme};
+use crate::widgets::icons::{z_icon, ZIcon};
+use zero_ui_core::{
+    box_el, clamp_overlay_pos, col, row, text, A11yRole, ActionId, Color, CursorKind, Element,
+    ZTheme,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusTone {
@@ -125,4 +129,129 @@ pub fn z_skeleton_rows(count: usize, theme: &ZTheme) -> Element {
         );
     }
     list
+}
+
+/// Actionable error-state container (4-State Matrix) with cause message and optional Retry CTA.
+pub fn z_error_state(
+    title: &str,
+    cause: &str,
+    retry: Option<(&str, ActionId)>,
+    theme: &ZTheme,
+) -> Element {
+    let mut wrap = col()
+        .w_full()
+        .p(20.0)
+        .gap(8.0)
+        .rounded(8.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.danger)
+        .items_center()
+        .justify_center()
+        .a11y_role(A11yRole::Group)
+        .a11y_label(title)
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(z_icon(ZIcon::AlertTriangle, 14.0, theme.semantic_danger_fg()))
+                .child(
+                    text(title)
+                        .font_size(13.5)
+                        .bold()
+                        .color(theme.semantic_danger_fg()),
+                ),
+        )
+        .child(
+            text(cause)
+                .font_size(12.0)
+                .color(theme.text_secondary)
+                .text_center(),
+        );
+
+    if let Some((label, action)) = retry {
+        wrap = wrap.child(z_button_secondary(label, action, theme));
+    }
+
+    wrap
+}
+
+/// Floating elevated toast notification rendered at `z_index(90)`.
+pub fn z_toast(
+    title: &str,
+    message: &str,
+    tone: StatusTone,
+    dismiss_action: Option<ActionId>,
+    theme: &ZTheme,
+) -> Element {
+    let (_, border, fg) = tone_colors(tone, theme);
+    let mut card = row()
+        .w(320.0)
+        .p(10.0)
+        .gap(10.0)
+        .rounded(8.0)
+        .bg(theme.bg_card)
+        .border(1.0, border)
+        .elevation_overlay(theme.is_dark)
+        .z_index(90)
+        .items_start()
+        .child(box_el().w(3.0).h(30.0).rounded(1.5).bg(fg))
+        .child(
+            col()
+                .flex_1()
+                .gap(2.0)
+                .child(text(title).font_size(12.5).bold().color(theme.text_primary))
+                .child(text(message).font_size(11.5).color(theme.text_secondary)),
+        );
+
+    if let Some(act) = dismiss_action {
+        card = card.child(
+            box_el()
+                .w(20.0)
+                .h(20.0)
+                .rounded(4.0)
+                .hover_bg(theme.bg_hover)
+                .active_bg(theme.bg_active)
+                .cursor(CursorKind::Pointer)
+                .items_center()
+                .justify_center()
+                .a11y_role(A11yRole::Button)
+                .a11y_label("Dismiss")
+                .on_click(act)
+                .child(z_icon(ZIcon::Close, 10.0, theme.text_muted)),
+        );
+    }
+
+    card
+}
+
+/// Viewport-clamped floating tooltip rendered at `z_index(80)`.
+pub fn z_tooltip(
+    label: &str,
+    anchor_x: f32,
+    anchor_y: f32,
+    viewport: (f32, f32),
+    theme: &ZTheme,
+) -> Element {
+    let est_w = (label.chars().count() as f32 * 6.8 + 16.0).clamp(48.0, 280.0);
+    let est_h = 26.0;
+    let (cx, cy) = clamp_overlay_pos(anchor_x, anchor_y + 18.0, est_w, est_h, viewport.0, viewport.1);
+
+    box_el()
+        .absolute()
+        .left(cx)
+        .top(cy)
+        .max_w(280.0)
+        .px(8.0)
+        .py(4.0)
+        .rounded(5.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.border_default)
+        .elevation_overlay(theme.is_dark)
+        .z_index(80)
+        .child(
+            text(label)
+                .font_size(11.5)
+                .color(theme.text_primary)
+                .truncate(),
+        )
 }

@@ -8,9 +8,9 @@ Sovereign pure-Rust desktop UI framework built inside `ZeroRust` (`winit` + `wgp
 
 | Crate | Responsibility |
 | --- | --- |
-| [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox layout, Living Slate design tokens (`ZTheme`), viewport culling, reverse paint-order hit-testing |
-| [`zero-ui-render`](../zero-ui-render) | 2-draw-call instanced `wgpu` SDF rounded-rect + texture pipelines, cached `cosmic-text` measurement & shaping + 1024x1024 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
-| [`zero-ui`](.) | Window & event loop runner (`run`, `run_with_options`), modular widget suite (`widgets/`), keyboard/text input handling, headless smoke-test driver (`run_headless_smoke_test`) |
+| [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox & Grid layout, Living Slate design tokens (`ZTheme`), `Tween`/`Spring` animations, compile-time `action_id`, viewport culling, reverse paint-order hit-testing |
+| [`zero-ui-render`](../zero-ui-render) | Layered instanced `wgpu` SDF rounded-rect (elevation shadows, per-side borders, rounded clip) + texture pipelines (mipmaps, channel isolation, checkerboard), cached `cosmic-text` measurement/align/ellipsis + 1024x1024 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
+| [`zero-ui`](.) | Window & event loop runner (`run`, `run_with_options`), pointer capture, AccessKit UIA, IME & clipboard, modular enterprise widget suite (`widgets/`), headless smoke-test driver (`run_headless_smoke_test`) |
 
 ---
 
@@ -18,11 +18,11 @@ Sovereign pure-Rust desktop UI framework built inside `ZeroRust` (`winit` + `wgp
 
 Exported at crate root (`use zero_ui::*;`):
 
-- **Buttons & Actions** ([`widgets/buttons.rs`](src/widgets/buttons.rs)): `z_button_primary`, `z_button_secondary`, `z_button_danger`, `z_button_ghost`, `z_toggle_button`, `z_icon_button`, `z_segmented_control`
-- **Inputs & Selection** ([`widgets/inputs.rs`](src/widgets/inputs.rs)): `z_text_input`, `z_checkbox`, `z_switch`, `z_radio_group`, `z_slider`, `z_select`
-- **Navigation & Containers** ([`widgets/navigation.rs`](src/widgets/navigation.rs)): `z_card`, `z_tabs`, `z_sidebar_item`, `z_breadcrumb`, `z_divider_h`, `z_divider_v`
-- **Data Visualization & Virtualization** ([`widgets/data.rs`](src/widgets/data.rs)): `z_virtual_table` (O(1) DOM node materialization), `z_table_row`, `z_kpi_card`, `z_progress_bar`, `z_list_item`, `z_histogram_bars`
-- **Feedback & 4-State Matrix** ([`widgets/feedback.rs`](src/widgets/feedback.rs)): `z_badge`, `z_status_pill`, `z_alert`, `z_empty_state`, `z_skeleton_rows`, `StatusTone`
+- **Buttons & Icons** ([`widgets/buttons.rs`](src/widgets/buttons.rs), [`widgets/icons.rs`](src/widgets/icons.rs)): `z_button_primary`, `z_button_secondary`, `z_button_danger`, `z_button_ghost`, `z_toggle_button`, `z_icon_button`, `z_segmented_control`, `z_icon` (`ZIcon`)
+- **Inputs & Selection** ([`widgets/inputs.rs`](src/widgets/inputs.rs), [`widgets/text_input.rs`](src/widgets/text_input.rs)): `z_text_input`, `z_text_input_state` (`TextInputState`), `z_checkbox`, `z_switch`, `z_radio_group`, `z_slider`, `z_slider_draggable`, `z_select`
+- **Navigation, Overlays & Splitters** ([`widgets/navigation.rs`](src/widgets/navigation.rs)): `z_card`, `z_tabs`, `z_sidebar_item`, `z_breadcrumb`, `z_scroll_view`, `z_scroll_view_interactive`, `z_modal`, `z_context_menu`, `z_splitter_v`, `z_splitter_h`, `z_divider_h`, `z_divider_v`
+- **Data Visualization, Grid & Tree** ([`widgets/data.rs`](src/widgets/data.rs)): `z_data_grid`, `z_data_grid_row`, `z_virtual_table`, `z_table_row`, `z_tree_view`, `z_kpi_card`, `z_progress_bar`, `z_list_item`, `z_histogram_bars`
+- **Feedback & 4-State Matrix** ([`widgets/feedback.rs`](src/widgets/feedback.rs)): `z_badge`, `z_status_pill`, `z_alert`, `z_toast`, `z_tooltip`, `z_empty_state`, `z_error_state`, `z_skeleton_rows`, `StatusTone`
 
 ---
 

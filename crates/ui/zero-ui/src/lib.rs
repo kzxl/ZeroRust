@@ -9,13 +9,16 @@ pub use app::{
     RunOptions, StartupProfile, UiContext, UiWaker, ZApplication,
 };
 pub use widgets::{
-    scroll_offset_from_pointer, slider_value_from_pointer, z_alert, z_badge, z_breadcrumb,
-    z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_card, z_checkbox,
-    z_divider_h, z_divider_v, z_empty_state, z_histogram_bars, z_icon, z_icon_button, z_kpi_card,
+    scroll_offset_from_pointer, slider_value_from_pointer, splitter_size_from_pointer, z_alert,
+    z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary, z_button_secondary,
+    z_card, z_checkbox, z_context_menu, z_data_grid, z_data_grid_row, z_divider_h, z_divider_v,
+    z_empty_state, z_error_state, z_histogram_bars, z_icon, z_icon_button, z_kpi_card,
     z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view, z_scroll_view_interactive,
     z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
-    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
-    z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState, ZIcon,
+    z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input,
+    z_text_input_state, z_toast, z_toggle_button, z_tooltip, z_tree_view, z_virtual_table,
+    DataGridColumn, DataGridConfig, MenuItem, SortDirection, StatusTone, TableColumn,
+    TextInputState, TreeNodeItem, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -460,5 +463,171 @@ mod tests {
         assert_eq!((w24, h24), (3, 2));
         assert_eq!(&out24[0..4], &[10, 20, 30, 255]);
         assert_eq!(&out24[12..16], &[1, 2, 3, 255]);
+    }
+
+    #[test]
+    fn p7_enterprise_widgets_and_table_cell_truncation_width_layout_cleanly() {
+        let theme = ZTheme::obsidian_dark();
+        let grid_cols = [
+            DataGridColumn {
+                title: "SKU",
+                width: Some(80.0),
+                mono: true,
+                align: TextAlign::Left,
+                sort_action: Some(action_id("grid.sort.sku")),
+            },
+            DataGridColumn {
+                title: "Description",
+                width: None,
+                mono: false,
+                align: TextAlign::Left,
+                sort_action: None,
+            },
+            DataGridColumn {
+                title: "Qty",
+                width: Some(60.0),
+                mono: true,
+                align: TextAlign::Right,
+                sort_action: Some(action_id("grid.sort.qty")),
+            },
+        ];
+        let cfg = DataGridConfig {
+            total_rows: 100,
+            scroll_row: 0,
+            visible_rows: 4,
+            row_height: 26.0,
+            sort_col: Some((2, SortDirection::Desc)),
+            zebra: false,
+            scroll_track_action: Some(action_id("grid.scroll")),
+        };
+
+        let tree_items = [
+            TreeNodeItem {
+                label: "Controller",
+                depth: 0,
+                expanded: true,
+                has_children: true,
+                selected: false,
+                badge: Some("2"),
+                toggle_action: Some(action_id("tree.toggle.0")),
+                select_action: action_id("tree.sel.0"),
+            },
+            TreeNodeItem {
+                label: "Axis-1 Servo",
+                depth: 1,
+                expanded: false,
+                has_children: false,
+                selected: true,
+                badge: None,
+                toggle_action: None,
+                select_action: action_id("tree.sel.1"),
+            },
+        ];
+
+        let menu_items = [
+            Some(MenuItem {
+                label: "Copy Value",
+                shortcut: Some("Ctrl+C"),
+                action: action_id("menu.copy"),
+                danger: false,
+                disabled: false,
+            }),
+            None,
+            Some(MenuItem {
+                label: "Archive Row",
+                shortcut: Some("Del"),
+                action: action_id("menu.archive"),
+                danger: true,
+                disabled: false,
+            }),
+        ];
+
+        let root = col()
+            .w(800.0)
+            .h(600.0)
+            .p(12.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .h(260.0)
+                    .gap(4.0)
+                    .child(box_el().w(220.0).h_full().child(z_tree_view(&tree_items, &theme)))
+                    .child(z_splitter_v(action_id("split.v"), &theme))
+                    .child(z_data_grid(&grid_cols, &cfg, &theme, |idx, striped| {
+                        z_data_grid_row(
+                            &[
+                                ("SKU-0001", Some(80.0), true, TextAlign::Left),
+                                (
+                                    "Very long industrial controller product description for truncation",
+                                    None,
+                                    false,
+                                    TextAlign::Left,
+                                ),
+                                ("42", Some(60.0), true, TextAlign::Right),
+                            ],
+                            idx == 0,
+                            striped,
+                            26.0,
+                            Some(1000 + idx as u64),
+                            &theme,
+                        )
+                    })),
+            )
+            .child(z_splitter_h(action_id("split.h"), &theme))
+            .child(z_error_state(
+                "Connection lost",
+                "PLC gateway timed out after 3000ms.",
+                Some(("Retry", action_id("err.retry"))),
+                &theme,
+            ))
+            .child(z_toast(
+                "Saved",
+                "Configuration synced.",
+                StatusTone::Success,
+                Some(action_id("toast.close")),
+                &theme,
+            ))
+            .child(z_tooltip("Zoom to Fit (F)", 120.0, 40.0, (800.0, 600.0), &theme))
+            .child(z_context_menu(
+                &menu_items,
+                750.0,
+                560.0,
+                (800.0, 600.0),
+                action_id("menu.close"),
+                &theme,
+            ));
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 800.0, 600.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 800.0, 600.0), None, false, &mut dl);
+        assert!(!dl.quads.is_empty());
+        assert!(!dl.texts.is_empty());
+
+        let long_cell = dl
+            .texts
+            .iter()
+            .find(|t| t.text.starts_with("Very long industrial"))
+            .expect("long description cell emitted");
+        assert!(
+            long_cell.rect.w < 420.0 && long_cell.text_overflow == TextOverflow::Ellipsis,
+            "cell text must receive constrained column width for ellipsis, got w={}",
+            long_cell.rect.w
+        );
+
+        let qty_cell = dl
+            .texts
+            .iter()
+            .find(|t| t.text == "42")
+            .expect("qty cell emitted");
+        assert_eq!(qty_cell.text_align, TextAlign::Right);
+        assert!((qty_cell.rect.w - 60.0).abs() < 0.5);
+
+        assert!((splitter_size_from_pointer(50.0, 0.0, 160.0, 420.0) - 160.0).abs() < 0.01);
+        assert!((splitter_size_from_pointer(280.0, 0.0, 160.0, 420.0) - 280.0).abs() < 0.01);
+        assert!((splitter_size_from_pointer(900.0, 0.0, 160.0, 420.0) - 420.0).abs() < 0.01);
     }
 }

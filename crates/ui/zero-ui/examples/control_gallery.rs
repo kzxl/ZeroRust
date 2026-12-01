@@ -1,11 +1,11 @@
 use zero_ui::{
     col, row, run, run_headless_smoke_test, slider_value_from_pointer, spacer, text, z_alert,
     z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary, z_button_secondary,
-    z_card, z_checkbox, z_divider_h, z_empty_state, z_icon_button, z_kpi_card, z_list_item,
-    z_progress_bar, z_radio_group, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
-    z_slider_draggable, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input_state,
-    z_virtual_table, ActionId, AppEvent, Element, KeyCode, StatusTone, TableColumn, TextInputState,
-    UiContext, ZApplication, ZTheme,
+    z_card, z_checkbox, z_divider_h, z_empty_state, z_error_state, z_icon_button, z_kpi_card,
+    z_list_item, z_progress_bar, z_radio_group, z_segmented_control, z_select, z_sidebar_item,
+    z_skeleton_rows, z_slider_draggable, z_status_pill, z_switch, z_table_row, z_tabs,
+    z_text_input_state, z_virtual_table, ActionId, AppEvent, Element, KeyCode, StatusTone,
+    TableColumn, TextInputState, UiContext, ZApplication, ZTheme,
 };
 
 const ACT_NAV_CONTROLS: ActionId = 1;
@@ -599,10 +599,10 @@ impl ControlGalleryApp {
                 StatusTone::Success,
                 t,
             ))
-            .child(z_alert(
+            .child(z_error_state(
                 "Error State Contract",
                 "Actionable diagnostic message with Retry CTA and zero stack trace clutter.",
-                StatusTone::Danger,
+                Some(("Retry", ACT_CLEAR_FILTER)),
                 t,
             ))
             .child(

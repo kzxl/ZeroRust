@@ -301,7 +301,34 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                     .as_ref()
                     .map(|w| w.scale_factor() as f32)
                     .unwrap_or(1.0);
+                self.ctx.scale_factor = scale;
                 self.ctx.window_size = (size.width as f32 / scale, size.height as f32 / scale);
+                self.layout_dirty = true;
+                self.a11y_dirty = true;
+                self.request_redraw();
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                let s = (scale_factor as f32).max(0.5);
+                self.ctx.scale_factor = s;
+                if let Some(ref win) = self.window {
+                    let sz = win.inner_size();
+                    self.ctx.window_size = (sz.width as f32 / s, sz.height as f32 / s);
+                }
+                if let Some(ref mut te) = self.text_engine {
+                    te.set_scale_factor(s);
+                }
+                self.app
+                    .update(AppEvent::ScaleFactorChanged(s), &mut self.ctx);
+                self.flush_gpu_resources();
+                self.layout_dirty = true;
+                self.a11y_dirty = true;
+                self.request_redraw();
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                let is_dark = matches!(theme, winit::window::Theme::Dark);
+                self.app
+                    .update(AppEvent::ThemeChanged { is_dark }, &mut self.ctx);
+                self.flush_gpu_resources();
                 self.layout_dirty = true;
                 self.a11y_dirty = true;
                 self.request_redraw();
@@ -604,6 +631,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                     (self.init_width as f32, self.init_height as f32, 1.0)
                 };
                 self.ctx.window_size = (lw, lh);
+                self.ctx.scale_factor = scale;
                 let _ = self.ensure_text_engine();
                 let text_engine = self.text_engine.as_mut().expect("text engine initialized");
                 text_engine.set_scale_factor(scale);

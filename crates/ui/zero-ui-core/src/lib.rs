@@ -1,4 +1,5 @@
 pub mod a11y;
+pub mod anim;
 pub mod draw;
 pub mod element;
 pub mod style;
@@ -6,10 +7,11 @@ pub mod theme;
 pub mod tree;
 
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
+pub use anim::{clamp_overlay_pos, Spring, Tween};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
-    box_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static, ActionId, ChannelMode,
-    Element, ElementKind, ImageFit, ImageTransform,
+    action_id, box_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static, ActionId,
+    ChannelMode, Element, ElementKind, ImageFit, ImageTransform,
 };
 pub use style::{
     Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
@@ -656,5 +658,48 @@ mod tests {
         assert_eq!(dl.quads[1].border_sides, BORDER_BOTTOM);
         assert!((dl.quads[1].bg_color.a - 0.5).abs() < 0.01);
         assert!((dl.quads[1].clip_radius - 8.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn action_id_is_const_deterministic_and_non_zero() {
+        const A: ActionId = action_id("nav.home");
+        const B: ActionId = action_id("nav.grid");
+        assert_ne!(A, 0);
+        assert_ne!(B, 0);
+        assert_ne!(A, B);
+        assert_eq!(A, action_id("nav.home"));
+    }
+
+    #[test]
+    fn tween_and_spring_converge_and_settle_cleanly() {
+        let mut tw = Tween::new(0.0, 0.2);
+        assert!(tw.is_settled());
+        tw.set_target(100.0);
+        assert!(!tw.is_settled());
+        for _ in 0..20 {
+            tw.step(0.016);
+        }
+        assert!(tw.is_settled());
+        assert!((tw.value() - 100.0).abs() < 0.01);
+
+        let mut sp = Spring::snappy(0.0);
+        sp.set_target(50.0);
+        assert!(!sp.is_settled());
+        for _ in 0..120 {
+            sp.step(0.016);
+        }
+        assert!(sp.is_settled());
+        assert!((sp.value() - 50.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn clamp_overlay_pos_keeps_popups_within_viewport_bounds() {
+        let (x, y) = clamp_overlay_pos(1250.0, 780.0, 200.0, 140.0, 1280.0, 800.0);
+        assert!((x - 1074.0).abs() < 0.01);
+        assert!((y - 654.0).abs() < 0.01);
+
+        let (lx, ly) = clamp_overlay_pos(-20.0, -10.0, 200.0, 140.0, 1280.0, 800.0);
+        assert!((lx - 6.0).abs() < 0.01);
+        assert!((ly - 6.0).abs() < 0.01);
     }
 }

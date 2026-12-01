@@ -1,6 +1,6 @@
 use zero_ui_core::{
-    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, CursorKind, Element,
-    Rect, ZTheme,
+    box_el, clamp_overlay_pos, col, row, spacer, text, text_static, A11yRole, ActionId, Color,
+    CursorKind, Element, Rect, ZTheme,
 };
 
 pub fn z_divider_v(theme: &ZTheme) -> Element {
@@ -53,6 +53,8 @@ pub fn z_tabs(tabs: &[(&str, ActionId)], active_index: usize, theme: &ZTheme) ->
                 .justify_between()
                 .items_center()
                 .hover_bg(theme.bg_hover)
+                .active_bg(theme.bg_active)
+                .cursor(CursorKind::Pointer)
                 .a11y_role(A11yRole::Tab)
                 .a11y_label(*label)
                 .a11y_selected(active)
@@ -98,6 +100,8 @@ pub fn z_sidebar_item(
         .rounded(6.0)
         .bg(bg)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(1.0, border)
         .items_center()
         .a11y_role(A11yRole::ListItem)
@@ -141,7 +145,7 @@ pub fn z_breadcrumb(segments: &[(&str, Option<ActionId>)], theme: &ZTheme) -> El
             .when(is_last, |t| t.bold().color(theme.text_primary))
             .when(!is_last, |t| t.color(theme.text_secondary));
         if let Some(act) = action {
-            node = node.on_click(*act);
+            node = node.cursor(CursorKind::Pointer).on_click(*act);
         }
         bar = bar.child(node);
         if !is_last {
@@ -305,4 +309,140 @@ pub fn z_modal(
         .justify_center()
         .on_click(backdrop_action)
         .child(dialog)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct MenuItem<'a> {
+    pub label: &'a str,
+    pub shortcut: Option<&'a str>,
+    pub action: ActionId,
+    pub danger: bool,
+    pub disabled: bool,
+}
+
+/// Floating context menu clamped inside `viewport` (`z_index(95)`); `None` entries render horizontal dividers.
+pub fn z_context_menu(
+    items: &[Option<MenuItem<'_>>],
+    x: f32,
+    y: f32,
+    viewport: (f32, f32),
+    backdrop_action: ActionId,
+    theme: &ZTheme,
+) -> Element {
+    let menu_w = 210.0;
+    let est_h = items
+        .iter()
+        .map(|it| if it.is_some() { 28.0 } else { 9.0 })
+        .sum::<f32>()
+        + 12.0;
+    let (cx, cy) = clamp_overlay_pos(x, y, menu_w, est_h, viewport.0, viewport.1);
+
+    let mut panel = col()
+        .absolute()
+        .left(cx)
+        .top(cy)
+        .w(menu_w)
+        .p(4.0)
+        .gap(2.0)
+        .rounded(8.0)
+        .bg(theme.bg_card)
+        .border(1.0, theme.border_default)
+        .elevation_overlay(theme.is_dark)
+        .z_index(95)
+        .stop_pointer()
+        .focus_trap()
+        .a11y_role(A11yRole::Group)
+        .a11y_label("Context Menu");
+
+    for entry in items {
+        match entry {
+            None => {
+                panel = panel.child(box_el().py(2.0).child(z_divider_h(theme)));
+            }
+            Some(item) => {
+                let fg = if item.danger {
+                    theme.semantic_danger_fg()
+                } else {
+                    theme.text_primary
+                };
+                let mut r = row()
+                    .w_full()
+                    .h(26.0)
+                    .px(8.0)
+                    .gap(8.0)
+                    .rounded(5.0)
+                    .hover_bg(theme.bg_hover)
+                    .active_bg(theme.bg_active)
+                    .cursor(CursorKind::Pointer)
+                    .disabled(item.disabled)
+                    .items_center()
+                    .a11y_role(A11yRole::ListItem)
+                    .a11y_label(item.label)
+                    .on_click(item.action)
+                    .child(text(item.label).font_size(12.0).flex_1().truncate().color(fg));
+
+                if let Some(sc) = item.shortcut {
+                    r = r.child(
+                        text(sc)
+                            .font_size(11.0)
+                            .mono()
+                            .color(theme.text_muted),
+                    );
+                }
+                panel = panel.child(r);
+            }
+        }
+    }
+
+    box_el()
+        .absolute()
+        .top(0.0)
+        .left(0.0)
+        .fill()
+        .z_index(94)
+        .stop_pointer()
+        .on_click(backdrop_action)
+        .child(panel)
+}
+
+#[inline]
+pub fn splitter_size_from_pointer(
+    pointer_coord: f32,
+    origin: f32,
+    min_size: f32,
+    max_size: f32,
+) -> f32 {
+    let lo = min_size.min(max_size);
+    let hi = min_size.max(max_size);
+    (pointer_coord - origin).clamp(lo, hi)
+}
+
+/// Vertical pane splitter (east-west drag handle) for resizable sidebars and drawers.
+pub fn z_splitter_v(action: ActionId, theme: &ZTheme) -> Element {
+    box_el()
+        .w(6.0)
+        .h_full()
+        .no_shrink()
+        .hover_bg(theme.selection_bg)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::EwResize)
+        .on_drag(action)
+        .items_center()
+        .justify_center()
+        .child(box_el().w(1.0).h_full().bg(theme.border_subtle))
+}
+
+/// Horizontal pane splitter (north-south drag handle) for stacked panels.
+pub fn z_splitter_h(action: ActionId, theme: &ZTheme) -> Element {
+    box_el()
+        .w_full()
+        .h(6.0)
+        .no_shrink()
+        .hover_bg(theme.selection_bg)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::NsResize)
+        .on_drag(action)
+        .items_center()
+        .justify_center()
+        .child(box_el().w_full().h(1.0).bg(theme.border_subtle))
 }

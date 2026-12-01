@@ -1,5 +1,9 @@
-use crate::widgets::feedback::{tone_colors, z_status_pill, StatusTone};
-use zero_ui_core::{box_el, col, row, spacer, text, ActionId, Color, Element, ZTheme};
+use crate::widgets::feedback::{tone_colors, z_empty_state, z_status_pill, StatusTone};
+use crate::widgets::icons::{z_icon, ZIcon};
+use zero_ui_core::{
+    box_el, col, row, spacer, text, A11yRole, ActionId, Color, CursorKind, Element, TextAlign,
+    ZTheme,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct TableColumn<'a> {
@@ -99,6 +103,8 @@ pub fn z_list_item(
             Color::TRANSPARENT
         })
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(
             1.0,
             if selected {
@@ -112,9 +118,21 @@ pub fn z_list_item(
         .child(
             col()
                 .flex_1()
+                .min_w(0.0)
                 .gap(2.0)
-                .child(text(title).font_size(12.5).bold().color(theme.text_primary))
-                .child(text(subtitle).font_size(11.5).color(theme.text_muted)),
+                .child(
+                    text(title)
+                        .font_size(12.5)
+                        .bold()
+                        .truncate()
+                        .color(theme.text_primary),
+                )
+                .child(
+                    text(subtitle)
+                        .font_size(11.5)
+                        .truncate()
+                        .color(theme.text_muted),
+                ),
         )
         .child(
             text(right_meta)
@@ -124,8 +142,68 @@ pub fn z_list_item(
         )
 }
 
-pub fn z_table_row(
-    cells: &[(&str, Option<f32>, bool)],
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortDirection {
+    Asc,
+    Desc,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DataGridColumn<'a> {
+    pub title: &'a str,
+    pub width: Option<f32>,
+    pub mono: bool,
+    pub align: TextAlign,
+    pub sort_action: Option<ActionId>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct DataGridConfig {
+    pub total_rows: usize,
+    pub scroll_row: usize,
+    pub visible_rows: usize,
+    pub row_height: f32,
+    pub sort_col: Option<(usize, SortDirection)>,
+    pub zebra: bool,
+    pub scroll_track_action: Option<ActionId>,
+}
+
+impl Default for DataGridConfig {
+    fn default() -> Self {
+        Self {
+            total_rows: 0,
+            scroll_row: 0,
+            visible_rows: 16,
+            row_height: 26.0,
+            sort_col: None,
+            zebra: false,
+            scroll_track_action: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TreeNodeItem<'a> {
+    pub label: &'a str,
+    pub depth: u16,
+    pub expanded: bool,
+    pub has_children: bool,
+    pub selected: bool,
+    pub badge: Option<&'a str>,
+    pub toggle_action: Option<ActionId>,
+    pub select_action: ActionId,
+}
+
+fn align_text(el: Element, align: TextAlign) -> Element {
+    match align {
+        TextAlign::Left => el.text_left(),
+        TextAlign::Center => el.text_center(),
+        TextAlign::Right => el.text_right(),
+    }
+}
+
+fn render_row_cells(
+    cells: &[(&str, Option<f32>, bool, TextAlign)],
     selected: bool,
     striped: bool,
     row_height: f32,
@@ -152,27 +230,60 @@ pub fn z_table_row(
         .clip();
 
     if let Some(act) = action {
-        r = r.on_click(act);
+        r = r
+            .active_bg(theme.bg_active)
+            .cursor(CursorKind::Pointer)
+            .on_click(act);
     }
 
-    for (val, width, mono) in cells {
-        let label = text(*val)
-            .font_size(12.0)
-            .truncate()
-            .when(*mono, |t| t.mono())
-            .color(if selected {
-                theme.primary_accent
-            } else {
-                theme.text_primary
-            });
+    for &(val, width, mono, align) in cells {
+        let label = align_text(
+            text(val)
+                .font_size(12.0)
+                .w_full()
+                .truncate()
+                .when(mono, |t| t.mono())
+                .color(if selected {
+                    theme.primary_accent
+                } else {
+                    theme.text_primary
+                }),
+            align,
+        );
         let cell = match width {
-            Some(w) => box_el().w(*w).clip().items_center().child(label),
-            None => box_el().flex_1().clip().items_center().child(label),
+            Some(w) => row().w(w).no_shrink().clip().items_center().child(label),
+            None => row().flex_1().min_w(0.0).clip().items_center().child(label),
         };
         r = r.child(cell);
     }
 
     r
+}
+
+pub fn z_table_row(
+    cells: &[(&str, Option<f32>, bool)],
+    selected: bool,
+    striped: bool,
+    row_height: f32,
+    action: Option<ActionId>,
+    theme: &ZTheme,
+) -> Element {
+    let mapped: Vec<(&str, Option<f32>, bool, TextAlign)> = cells
+        .iter()
+        .map(|&(v, w, m)| (v, w, m, TextAlign::Left))
+        .collect();
+    render_row_cells(&mapped, selected, striped, row_height, action, theme)
+}
+
+pub fn z_data_grid_row(
+    cells: &[(&str, Option<f32>, bool, TextAlign)],
+    selected: bool,
+    striped: bool,
+    row_height: f32,
+    action: Option<ActionId>,
+    theme: &ZTheme,
+) -> Element {
+    render_row_cells(cells, selected, striped, row_height, action, theme)
 }
 
 /// Virtualized data grid: materializes only `[scroll_row .. scroll_row + visible_rows]`, keeping DOM node count O(1) even at 100k+ rows.
@@ -181,7 +292,39 @@ pub fn z_virtual_table<F>(
     total_rows: usize,
     scroll_row: usize,
     visible_rows: usize,
-    _row_height: f32,
+    row_height: f32,
+    theme: &ZTheme,
+    render_row: F,
+) -> Element
+where
+    F: Fn(usize, bool) -> Element,
+{
+    let mapped: Vec<DataGridColumn<'_>> = columns
+        .iter()
+        .map(|c| DataGridColumn {
+            title: c.title,
+            width: c.width,
+            mono: c.mono,
+            align: TextAlign::Left,
+            sort_action: None,
+        })
+        .collect();
+    let cfg = DataGridConfig {
+        total_rows,
+        scroll_row,
+        visible_rows,
+        row_height,
+        sort_col: None,
+        zebra: true,
+        scroll_track_action: None,
+    };
+    z_data_grid(&mapped, &cfg, theme, render_row)
+}
+
+/// Enterprise virtualized DataGrid with sortable columns, aligned headers, 4-state empty handling, and optional draggable scrollbar.
+pub fn z_data_grid<F>(
+    columns: &[DataGridColumn<'_>],
+    cfg: &DataGridConfig,
     theme: &ZTheme,
     render_row: F,
 ) -> Element
@@ -197,26 +340,115 @@ where
         .border_bottom(1.0, theme.border_subtle)
         .items_center();
 
-    for col_def in columns {
-        let title = text(col_def.title)
-            .font_size(11.5)
-            .bold()
-            .when(col_def.mono, |t| t.mono())
-            .color(theme.text_secondary);
-        let cell = match col_def.width {
-            Some(w) => box_el().w(w).clip().items_center().child(title),
-            None => box_el().flex_1().clip().items_center().child(title),
+    for (idx, col_def) in columns.iter().enumerate() {
+        let is_sorted = cfg.sort_col.filter(|(c, _)| *c == idx);
+        let title = align_text(
+            text(col_def.title)
+                .font_size(11.5)
+                .bold()
+                .truncate()
+                .when(!is_sorted.is_some(), |t| t.flex_1())
+                .when(col_def.mono, |t| t.mono())
+                .color(if is_sorted.is_some() {
+                    theme.primary_accent
+                } else {
+                    theme.text_secondary
+                }),
+            col_def.align,
+        );
+        let mut cell = match col_def.width {
+            Some(w) => row()
+                .w(w)
+                .no_shrink()
+                .h(24.0)
+                .gap(4.0)
+                .clip()
+                .items_center()
+                .child(title),
+            None => row()
+                .flex_1()
+                .min_w(0.0)
+                .h(24.0)
+                .gap(4.0)
+                .clip()
+                .items_center()
+                .child(title),
         };
+        if let Some((_, dir)) = is_sorted {
+            cell = cell.child(z_icon(
+                match dir {
+                    SortDirection::Asc => ZIcon::ChevronUp,
+                    SortDirection::Desc => ZIcon::ChevronDown,
+                },
+                10.0,
+                theme.primary_accent,
+            ));
+        }
+        if let Some(act) = col_def.sort_action {
+            cell = cell
+                .px(4.0)
+                .rounded(4.0)
+                .hover_bg(theme.bg_hover)
+                .active_bg(theme.bg_active)
+                .cursor(CursorKind::Pointer)
+                .on_click(act);
+        }
         header = header.child(cell);
     }
 
-    let max_start = total_rows.saturating_sub(visible_rows);
-    let start = scroll_row.min(max_start);
-    let end = (start + visible_rows).min(total_rows);
+    let max_start = cfg.total_rows.saturating_sub(cfg.visible_rows);
+    let start = cfg.scroll_row.min(max_start);
+    let end = (start + cfg.visible_rows).min(cfg.total_rows);
 
-    let mut body = col().w_full().flex_1().clip();
-    for idx in start..end {
-        body = body.child(render_row(idx, idx % 2 == 1));
+    let mut body = col().flex_1().min_w(0.0).clip();
+    if cfg.total_rows == 0 {
+        body = body.p(12.0).child(z_empty_state(
+            "No records",
+            "Adjust filters or search criteria to display rows.",
+            None,
+            theme,
+        ));
+    } else {
+        for idx in start..end {
+            body = body.child(render_row(idx, cfg.zebra && idx % 2 == 1));
+        }
+    }
+
+    let mut body_wrap = row().w_full().flex_1().clip().child(body);
+    if cfg.total_rows > cfg.visible_rows && cfg.visible_rows > 0 {
+        let vis_h = (cfg.visible_rows as f32 * cfg.row_height).max(64.0);
+        let thumb_ratio = (cfg.visible_rows as f32 / cfg.total_rows as f32).clamp(0.08, 1.0);
+        let thumb_h = (vis_h * thumb_ratio).max(18.0);
+        let offset_ratio = if max_start > 0 {
+            start as f32 / max_start as f32
+        } else {
+            0.0
+        };
+        let thumb_top = (vis_h - thumb_h).max(0.0) * offset_ratio;
+
+        let mut track = col()
+            .w(10.0)
+            .h_full()
+            .p(2.0)
+            .bg(theme.bg_input)
+            .border_left(1.0, theme.border_subtle);
+        if let Some(act) = cfg.scroll_track_action {
+            track = track
+                .on_drag(act)
+                .on_click(act)
+                .cursor(CursorKind::Pointer);
+        }
+        if thumb_top > 0.5 {
+            track = track.child(box_el().w(6.0).h(thumb_top));
+        }
+        track = track.child(
+            box_el()
+                .w(6.0)
+                .h(thumb_h)
+                .rounded(3.0)
+                .bg(theme.border_default),
+        );
+        body_wrap = body_wrap.child(track);
     }
 
     let footer = row()
@@ -228,10 +460,10 @@ where
         .items_center()
         .justify_between()
         .child(
-            text(if total_rows == 0 {
+            text(if cfg.total_rows == 0 {
                 "Rows 0 / 0".to_string()
             } else {
-                format!("Showing rows {}..{} of {}", start + 1, end, total_rows)
+                format!("Showing rows {}..{} of {}", start + 1, end, cfg.total_rows)
             })
             .font_size(11.0)
             .mono()
@@ -253,8 +485,77 @@ where
         .border(1.0, theme.border_default)
         .clip()
         .child(header)
-        .child(body)
+        .child(body_wrap)
         .child(footer)
+}
+
+/// Hierarchical indented tree list for file browsers, BOMs, and hardware device trees.
+pub fn z_tree_view(items: &[TreeNodeItem<'_>], theme: &ZTheme) -> Element {
+    let mut list = col().w_full().gap(2.0);
+    for item in items {
+        let mut r = row()
+            .w_full()
+            .h(26.0)
+            .px(8.0)
+            .gap(4.0)
+            .rounded(5.0)
+            .bg(if item.selected {
+                theme.selection_bg
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_bg(theme.bg_hover)
+            .active_bg(theme.bg_active)
+            .cursor(CursorKind::Pointer)
+            .items_center()
+            .a11y_role(A11yRole::ListItem)
+            .a11y_label(item.label)
+            .a11y_selected(item.selected)
+            .on_click(item.select_action);
+
+        if item.depth > 0 {
+            r = r.child(box_el().w(item.depth as f32 * 14.0).no_shrink());
+        }
+
+        let mut chevron = box_el()
+            .w(16.0)
+            .h(16.0)
+            .rounded(3.0)
+            .items_center()
+            .justify_center();
+        if item.has_children {
+            chevron = chevron.child(z_icon(
+                if item.expanded {
+                    ZIcon::ChevronDown
+                } else {
+                    ZIcon::ChevronRight
+                },
+                11.0,
+                theme.text_muted,
+            ));
+            if let Some(t_act) = item.toggle_action {
+                chevron = chevron
+                    .hover_bg(theme.bg_active)
+                    .cursor(CursorKind::Pointer)
+                    .on_click(t_act);
+            }
+        }
+        r = r.child(chevron).child(
+            text(item.label)
+                .font_size(12.5)
+                .flex_1()
+                .truncate()
+                .when(item.selected, |t| t.bold().color(theme.primary_accent))
+                .when(!item.selected, |t| t.color(theme.text_primary)),
+        );
+
+        if let Some(b) = item.badge {
+            r = r.child(text(b).font_size(11.0).mono().color(theme.text_muted));
+        }
+
+        list = list.child(r);
+    }
+    list
 }
 
 /// 48-bar GPU histogram scope widget built purely from `row()` + `box_el()`.

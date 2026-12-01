@@ -78,6 +78,8 @@ pub enum AppEvent {
     MouseDrag { dx: f32, dy: f32 },
     MouseMove { x: f32, y: f32 },
     DroppedFile(PathBuf),
+    ScaleFactorChanged(f32),
+    ThemeChanged { is_dark: bool },
     FrameRendered { frame_index: u64, frame_ms: f64 },
     Wake,
 }
@@ -132,6 +134,7 @@ pub struct UiContext {
     pub startup_profile: StartupProfile,
     pub last_frame_profile: FrameProfile,
     pub window_size: (f32, f32),
+    pub scale_factor: f32,
     pub cursor_pos: (f32, f32),
     pub track_mouse_move: bool,
     pub fullscreen: bool,
@@ -165,6 +168,7 @@ impl UiContext {
             startup_profile: StartupProfile::default(),
             last_frame_profile: FrameProfile::default(),
             window_size: (1280.0, 800.0),
+            scale_factor: 1.0,
             cursor_pos: (0.0, 0.0),
             track_mouse_move: false,
             fullscreen: false,
@@ -268,6 +272,34 @@ impl UiContext {
                 ],
             )
             .pick_file()
+    }
+
+    pub fn open_file_dialog(&self, filter_name: &str, extensions: &[&str]) -> Option<PathBuf> {
+        let mut dlg = rfd::FileDialog::new();
+        if !extensions.is_empty() {
+            dlg = dlg.add_filter(filter_name, extensions);
+        }
+        dlg.pick_file()
+    }
+
+    pub fn save_file_dialog(
+        &self,
+        default_name: &str,
+        filter_name: &str,
+        extensions: &[&str],
+    ) -> Option<PathBuf> {
+        let mut dlg = rfd::FileDialog::new();
+        if !default_name.is_empty() {
+            dlg = dlg.set_file_name(default_name);
+        }
+        if !extensions.is_empty() {
+            dlg = dlg.add_filter(filter_name, extensions);
+        }
+        dlg.save_file()
+    }
+
+    pub fn pick_folder_dialog(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new().pick_folder()
     }
 }
 

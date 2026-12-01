@@ -10,6 +10,24 @@ use std::borrow::Cow;
 
 pub type ActionId = u64;
 
+/// Compile-time deterministic non-zero `ActionId` using 64-bit FNV-1a over `tag`.
+#[inline]
+pub const fn action_id(tag: &str) -> ActionId {
+    let bytes = tag.as_bytes();
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut i = 0;
+    while i < bytes.len() {
+        h ^= bytes[i] as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+        i += 1;
+    }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFit {
     Contain,
@@ -226,6 +244,16 @@ impl Element {
 
     pub fn min_h(mut self, h: f32) -> Self {
         self.style.min_height = Length::Px(h);
+        self
+    }
+
+    pub fn max_w(mut self, w: f32) -> Self {
+        self.style.max_width = Length::Px(w);
+        self
+    }
+
+    pub fn max_h(mut self, h: f32) -> Self {
+        self.style.max_height = Length::Px(h);
         self
     }
 
