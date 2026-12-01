@@ -3,7 +3,7 @@ use cosmic_text::{
     Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight,
 };
 use std::collections::HashMap;
-use zero_ui_core::{TextCmd, TextMeasurer};
+use zero_ui_core::{TextAlign, TextCmd, TextMeasurer, TextOverflow};
 
 pub const ATLAS_SIZE: u32 = 1024;
 const MAX_CACHE_ENTRIES: usize = 8_192;
@@ -484,15 +484,71 @@ impl TextEngine {
             return;
         }
         self.set_scale_factor(scale_factor);
-        let max_w_logical = if cmd.rect.w > 1.0 {
+
+        let mut truncated_buf: Option<String> = None;
+        let max_w_logical = if cmd.text_overflow == TextOverflow::Ellipsis {
+            if cmd.rect.w > 8.0 {
+                let unlim_slot =
+                    self.get_or_shape(&cmd.text, cmd.font_size, cmd.bold, cmd.mono, None);
+                let full_w = self
+                    .layouts
+                    .get(&unlim_slot)
+                    .map(|c| c.logical_w)
+                    .unwrap_or(0.0);
+                if full_w > cmd.rect.w + 0.5 {
+                    let chars: Vec<(usize, char)> = cmd.text.char_indices().collect();
+                    let mut lo = 0usize;
+                    let mut hi = chars.len();
+                    let mut best = 0usize;
+                    let mut probe = String::new();
+                    while lo <= hi {
+                        let mid = (lo + hi) / 2;
+                        probe.clear();
+                        if mid < chars.len() {
+                            probe.push_str(&cmd.text[..chars[mid].0]);
+                        } else {
+                            probe.push_str(&cmd.text);
+                        }
+                        probe.push('…');
+                        let s =
+                            self.get_or_shape(&probe, cmd.font_size, cmd.bold, cmd.mono, None);
+                        let pw = self.layouts.get(&s).map(|c| c.logical_w).unwrap_or(0.0);
+                        if pw <= cmd.rect.w + 0.5 {
+                            best = mid;
+                            lo = mid + 1;
+                        } else if mid == 0 {
+                            break;
+                        } else {
+                            hi = mid - 1;
+                        }
+                    }
+                    probe.clear();
+                    if best > 0 && best < chars.len() {
+                        probe.push_str(&cmd.text[..chars[best].0]);
+                    }
+                    probe.push('…');
+                    truncated_buf = Some(probe);
+                }
+            }
+            None
+        } else if cmd.rect.w > 1.0 {
             Some(cmd.rect.w + 2.0)
         } else {
             None
         };
-        let slot = self.get_or_shape(&cmd.text, cmd.font_size, cmd.bold, cmd.mono, max_w_logical);
+
+        let effective_text = truncated_buf.as_deref().unwrap_or(&cmd.text);
+        let slot =
+            self.get_or_shape(effective_text, cmd.font_size, cmd.bold, cmd.mono, max_w_logical);
 
         let scale = self.scale_factor;
-        let ox = (cmd.rect.x * scale).round() as i32;
+        let cached_w = self.layouts.get(&slot).map(|c| c.logical_w).unwrap_or(0.0);
+        let align_dx = match cmd.text_align {
+            TextAlign::Left => 0.0,
+            TextAlign::Center => (cmd.rect.w - cached_w).max(0.0) * 0.5,
+            TextAlign::Right => (cmd.rect.w - cached_w).max(0.0),
+        };
+        let ox = ((cmd.rect.x + align_dx) * scale).round() as i32;
         let oy = (cmd.rect.y * scale).round() as i32;
         let tint = cmd.color.to_array();
         let clip_rect = [

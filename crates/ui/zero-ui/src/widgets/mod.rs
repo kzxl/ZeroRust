@@ -1,6 +1,7 @@
 pub mod buttons;
 pub mod data;
 pub mod feedback;
+pub mod icons;
 pub mod inputs;
 pub mod navigation;
 pub mod text_input;
@@ -14,6 +15,7 @@ pub use data::{
     TableColumn,
 };
 pub use feedback::{z_alert, z_badge, z_empty_state, z_skeleton_rows, z_status_pill, StatusTone};
+pub use icons::{z_icon, ZIcon};
 pub use inputs::{
     slider_value_from_pointer, z_checkbox, z_radio_group, z_select, z_slider, z_slider_draggable,
     z_switch,

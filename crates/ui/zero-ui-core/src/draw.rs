@@ -1,3 +1,4 @@
+use crate::style::{TextAlign, TextOverflow};
 use crate::theme::Color;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,7 +56,10 @@ pub struct QuadCmd {
     pub border_color: Color,
     pub corner_radius: f32,
     pub border_width: f32,
+    pub border_sides: u8,
+    pub shadow_blur: f32,
     pub clip_rect: Rect,
+    pub clip_radius: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +70,8 @@ pub struct TextCmd {
     pub font_size: f32,
     pub bold: bool,
     pub mono: bool,
+    pub text_align: TextAlign,
+    pub text_overflow: TextOverflow,
     pub clip_rect: Rect,
 }
 
@@ -136,6 +142,35 @@ impl DrawList {
         clip_rect: Rect,
         z: i16,
     ) {
+        self.push_text_styled(
+            rect,
+            src_text,
+            color,
+            font_size,
+            bold,
+            mono,
+            TextAlign::Left,
+            TextOverflow::Clip,
+            clip_rect,
+            z,
+        );
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn push_text_styled(
+        &mut self,
+        rect: Rect,
+        src_text: &str,
+        color: Color,
+        font_size: f32,
+        bold: bool,
+        mono: bool,
+        text_align: TextAlign,
+        text_overflow: TextOverflow,
+        clip_rect: Rect,
+        z: i16,
+    ) {
         if z != 0 {
             self.has_layers = true;
         }
@@ -148,6 +183,8 @@ impl DrawList {
             font_size,
             bold,
             mono,
+            text_align,
+            text_overflow,
             clip_rect,
         });
         self.text_layers.push(z);

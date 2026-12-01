@@ -17,7 +17,7 @@ struct QuadIn {
     @location(1) bg_color: vec4<f32>,
     @location(2) border_color: vec4<f32>,
     @location(3) clip_rect: vec4<f32>,
-    @location(4) params: vec4<f32>, // x = corner_radius, y = border_width
+    @location(4) params: vec4<f32>, // x = corner_radius, y = border_width, z = border_sides (bw>0) or shadow_blur (bw==0), w = clip_radius
 };
 
 struct QuadOut {
@@ -96,13 +96,63 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    var color = in.bg_color;
-    if (bw > 0.0 && in.border_color.a > 0.001) {
-        let inner_t = smoothstep(-bw - aa * 0.5, -bw + aa * 0.5, dist);
-        color = mix(in.bg_color, in.border_color, inner_t);
+    var clip_alpha = 1.0;
+    let clip_r = in.params.w;
+    if (clip_r > 0.01) {
+        let clip_half = c.zw * 0.5;
+        let clip_center = c.xy + clip_half;
+        let cr = min(clip_r, min(clip_half.x, clip_half.y));
+        let cdist = sd_rounded_box(in.screen_px - clip_center, clip_half, cr);
+        clip_alpha = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, cdist);
+        if (clip_alpha <= 0.001) {
+            discard;
+        }
     }
 
-    color.a *= outer_alpha;
+    if (bw <= 0.0001 && in.params.z > 0.01) {
+        let blur = in.params.z;
+        let inner_half = max(in.half_size - vec2<f32>(blur * 2.0), vec2<f32>(1.0));
+        let sr = min(r, min(inner_half.x, inner_half.y));
+        let sdist = sd_rounded_box(in.local_pos, inner_half, sr);
+        let sigma = max(blur * 0.5, 1.0);
+        let d_pos = max(sdist, 0.0);
+        let shadow_a = exp(-(d_pos * d_pos) / (2.0 * sigma * sigma)) * (1.0 - smoothstep(blur * 1.4, blur * 2.0, sdist));
+        let final_a = in.bg_color.a * shadow_a * clip_alpha;
+        if (final_a <= 0.001) {
+            discard;
+        }
+        return vec4<f32>(to_output_rgb(in.bg_color.rgb), final_a);
+    }
+
+    var color = in.bg_color;
+    if (bw > 0.0 && in.border_color.a > 0.001) {
+        let sides = u32(round(in.params.z));
+        if (sides == 0u || sides >= 15u) {
+            let inner_t = smoothstep(-bw - aa * 0.5, -bw + aa * 0.5, dist);
+            color = mix(in.bg_color, in.border_color, inner_t);
+        } else {
+            let d_top = in.local_pos.y + in.half_size.y;
+            let d_right = in.half_size.x - in.local_pos.x;
+            let d_bottom = in.half_size.y - in.local_pos.y;
+            let d_left = in.local_pos.x + in.half_size.x;
+            var edge_t = 0.0;
+            if ((sides & 1u) != 0u) {
+                edge_t = max(edge_t, 1.0 - smoothstep(bw - aa * 0.5, bw + aa * 0.5, d_top));
+            }
+            if ((sides & 2u) != 0u) {
+                edge_t = max(edge_t, 1.0 - smoothstep(bw - aa * 0.5, bw + aa * 0.5, d_right));
+            }
+            if ((sides & 4u) != 0u) {
+                edge_t = max(edge_t, 1.0 - smoothstep(bw - aa * 0.5, bw + aa * 0.5, d_bottom));
+            }
+            if ((sides & 8u) != 0u) {
+                edge_t = max(edge_t, 1.0 - smoothstep(bw - aa * 0.5, bw + aa * 0.5, d_left));
+            }
+            color = mix(in.bg_color, in.border_color, edge_t);
+        }
+    }
+
+    color.a *= outer_alpha * clip_alpha;
     if (color.a <= 0.001) {
         discard;
     }

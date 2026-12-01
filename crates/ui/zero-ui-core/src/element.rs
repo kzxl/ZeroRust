@@ -1,7 +1,9 @@
 use crate::a11y::{A11yProps, A11yRole};
 use crate::draw::ImageHandle;
 use crate::style::{
-    Align, CursorKind, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style,
+    Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
+    PositionMode, Style, TextAlign, TextOverflow, BORDER_ALL, BORDER_BOTTOM, BORDER_LEFT,
+    BORDER_RIGHT, BORDER_TOP,
 };
 use crate::theme::Color;
 use std::borrow::Cow;
@@ -176,6 +178,37 @@ impl Element {
         self
     }
 
+    pub fn row_gap(mut self, g: f32) -> Self {
+        self.style.row_gap = Some(g);
+        self
+    }
+
+    pub fn col_gap(mut self, g: f32) -> Self {
+        self.style.col_gap = Some(g);
+        self
+    }
+
+    pub fn flex_wrap(mut self) -> Self {
+        self.style.flex_wrap = FlexWrapMode::Wrap;
+        self
+    }
+
+    pub fn grid_cols(mut self, cols: u16) -> Self {
+        self.style.display = DisplayMode::Grid;
+        self.style.grid_cols = cols.max(1);
+        self
+    }
+
+    pub fn align_self(mut self, align: Align) -> Self {
+        self.style.align_self = Some(align);
+        self
+    }
+
+    pub fn aspect_ratio(mut self, ratio: f32) -> Self {
+        self.style.aspect_ratio = Some(ratio.max(0.01));
+        self
+    }
+
     pub fn w(mut self, w: f32) -> Self {
         self.style.width = Length::Px(w);
         self
@@ -245,7 +278,77 @@ impl Element {
 
     pub fn border(mut self, width: f32, color: Color) -> Self {
         self.style.border_width = width;
+        self.style.border_sides = BORDER_ALL;
         self.style.border_color = color;
+        self
+    }
+
+    pub fn border_top(mut self, width: f32, color: Color) -> Self {
+        self.style.border_width = width;
+        self.style.border_sides = BORDER_TOP;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn border_right(mut self, width: f32, color: Color) -> Self {
+        self.style.border_width = width;
+        self.style.border_sides = BORDER_RIGHT;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn border_bottom(mut self, width: f32, color: Color) -> Self {
+        self.style.border_width = width;
+        self.style.border_sides = BORDER_BOTTOM;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn border_left(mut self, width: f32, color: Color) -> Self {
+        self.style.border_width = width;
+        self.style.border_sides = BORDER_LEFT;
+        self.style.border_color = color;
+        self
+    }
+
+    pub fn opacity(mut self, a: f32) -> Self {
+        self.style.opacity = a.clamp(0.0, 1.0);
+        self
+    }
+
+    pub fn shadow(mut self, blur: f32, offset_y: f32, color: Color) -> Self {
+        self.style.shadow_blur = blur.max(0.0);
+        self.style.shadow_offset_y = offset_y;
+        self.style.shadow_color = color;
+        self
+    }
+
+    pub fn elevation_overlay(self, is_dark: bool) -> Self {
+        let color = if is_dark {
+            Color::rgba_u8(0, 0, 0, 110)
+        } else {
+            Color::rgba_u8(15, 23, 42, 42)
+        };
+        self.shadow(14.0, 4.0, color)
+    }
+
+    pub fn text_left(mut self) -> Self {
+        self.style.text_align = TextAlign::Left;
+        self
+    }
+
+    pub fn text_center(mut self) -> Self {
+        self.style.text_align = TextAlign::Center;
+        self
+    }
+
+    pub fn text_right(mut self) -> Self {
+        self.style.text_align = TextAlign::Right;
+        self
+    }
+
+    pub fn truncate(mut self) -> Self {
+        self.style.text_overflow = TextOverflow::Ellipsis;
         self
     }
 
@@ -515,6 +618,11 @@ pub fn row() -> Element {
 #[inline]
 pub fn box_el() -> Element {
     Element::new(ElementKind::Container)
+}
+
+#[inline]
+pub fn grid(cols: u16) -> Element {
+    Element::new(ElementKind::Container).grid_cols(cols)
 }
 
 #[inline]

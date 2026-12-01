@@ -2,7 +2,7 @@ use super::{ArenaNode, UiTree};
 use crate::a11y::A11yRole;
 use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect};
 use crate::element::{ActionId, ElementKind, ImageFit};
-use crate::style::{CursorKind, Overflow, PositionMode};
+use crate::style::{CursorKind, Overflow, PositionMode, BORDER_ALL};
 use crate::theme::Color;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -239,8 +239,10 @@ impl UiTree {
             self.collect_node(
                 root,
                 viewport,
+                0.0,
                 0,
                 false,
+                1.0,
                 hovered_action,
                 pressed_action,
                 focused_action,
@@ -256,8 +258,10 @@ impl UiTree {
         &self,
         idx: usize,
         clip: Rect,
+        clip_radius: f32,
         parent_z: i16,
         parent_disabled: bool,
+        parent_opacity: f32,
         hovered_action: Option<ActionId>,
         pressed_action: Option<ActionId>,
         focused_action: Option<ActionId>,
@@ -277,11 +281,19 @@ impl UiTree {
         }
 
         let eff_disabled = parent_disabled || node.disabled;
+        let eff_opacity = (parent_opacity
+            * node.style.opacity
+            * if eff_disabled { 0.55 } else { 1.0 })
+        .clamp(0.0, 1.0);
+        if eff_opacity <= 0.001 {
+            return;
+        }
+
         let effective_z = compute_effective_z(node, parent_z);
-        let next_clip = if node.style.overflow == Overflow::Hidden {
-            rect.intersect(&clip)
+        let (next_clip, next_clip_radius) = if node.style.overflow == Overflow::Hidden {
+            (rect.intersect(&clip), node.style.corner_radius)
         } else {
-            clip
+            (clip, clip_radius)
         };
 
         let is_pressed = !eff_disabled
@@ -302,13 +314,42 @@ impl UiTree {
         };
         let mut border_color = node.style.border_color;
         let mut text_color = node.style.text_color;
-        if eff_disabled {
-            bg.a *= 0.55;
-            border_color.a *= 0.55;
-            text_color.a *= 0.55;
+        bg.a *= eff_opacity;
+        border_color.a *= eff_opacity;
+        text_color.a *= eff_opacity;
+
+        if node.style.shadow_blur > 0.0 && node.style.shadow_color.a > 0.001 {
+            let mut shadow_color = node.style.shadow_color;
+            shadow_color.a *= eff_opacity;
+            if shadow_color.a > 0.001 {
+                let pad = node.style.shadow_blur * 2.0;
+                out.push_quad(
+                    QuadCmd {
+                        rect: Rect::new(
+                            rect.x - pad,
+                            rect.y + node.style.shadow_offset_y - pad,
+                            rect.w + pad * 2.0,
+                            rect.h + pad * 2.0,
+                        ),
+                        bg_color: shadow_color,
+                        border_color: Color::TRANSPARENT,
+                        corner_radius: node.style.corner_radius,
+                        border_width: 0.0,
+                        border_sides: 0,
+                        shadow_blur: node.style.shadow_blur,
+                        clip_rect: clip,
+                        clip_radius,
+                    },
+                    effective_z,
+                );
+            }
         }
 
-        if bg.a > 0.001 || (node.style.border_width > 0.0 && border_color.a > 0.001) {
+        if bg.a > 0.001
+            || (node.style.border_width > 0.0
+                && node.style.border_sides != 0
+                && border_color.a > 0.001)
+        {
             out.push_quad(
                 QuadCmd {
                     rect,
@@ -316,7 +357,10 @@ impl UiTree {
                     border_color,
                     corner_radius: node.style.corner_radius,
                     border_width: node.style.border_width,
+                    border_sides: node.style.border_sides,
+                    shadow_blur: 0.0,
                     clip_rect: clip,
+                    clip_radius,
                 },
                 effective_z,
             );
@@ -326,13 +370,15 @@ impl UiTree {
             ElementKind::Container | ElementKind::MemoReuse(_) => {}
             ElementKind::Text(s) => {
                 if !s.is_empty() {
-                    out.push_text(
+                    out.push_text_styled(
                         rect,
                         s,
                         text_color,
                         node.style.font_size,
                         node.style.bold,
                         node.style.mono,
+                        node.style.text_align,
+                        node.style.text_overflow,
                         clip,
                         effective_z,
                     );
@@ -349,11 +395,13 @@ impl UiTree {
                 let eff_size = transform.effective_size(*img_size);
                 let target_rect = compute_image_rect(rect, eff_size, *fit, *zoom, *pan);
                 if target_rect.intersects(&next_clip) {
+                    let mut tint = Color::rgb_u8(255, 255, 255);
+                    tint.a *= eff_opacity;
                     out.push_image(
                         ImageCmd {
                             rect: target_rect,
                             handle: *handle,
-                            tint: Color::rgb_u8(255, 255, 255),
+                            tint,
                             uv_rect: [0.0, 0.0, 1.0, 1.0],
                             clip_rect: next_clip,
                             transform_flags: transform.to_shader_flags(),
@@ -375,7 +423,10 @@ impl UiTree {
                     border_color: focus_ring_color,
                     corner_radius: node.style.corner_radius + 1.0,
                     border_width: 2.0,
+                    border_sides: BORDER_ALL,
+                    shadow_blur: 0.0,
                     clip_rect: clip,
+                    clip_radius,
                 },
                 effective_z,
             );
@@ -388,7 +439,10 @@ impl UiTree {
                 border_color: Color::rgba_u8(56, 189, 248, 130),
                 corner_radius: 0.0,
                 border_width: 1.0,
+                border_sides: BORDER_ALL,
+                shadow_blur: 0.0,
                 clip_rect: clip,
+                clip_radius: 0.0,
             });
         }
 
@@ -397,8 +451,10 @@ impl UiTree {
             self.collect_node(
                 c_idx,
                 next_clip,
+                next_clip_radius,
                 child_z,
                 eff_disabled,
+                eff_opacity,
                 hovered_action,
                 pressed_action,
                 focused_action,

@@ -6,7 +6,9 @@ pub use paint::{compute_image_rect, HitResult};
 use crate::a11y::A11yProps;
 use crate::draw::Rect;
 use crate::element::{ActionId, Element, ElementKind};
-use crate::style::{Align, FlexDir, Justify, Length, Overflow, PositionMode, Style};
+use crate::style::{
+    Align, DisplayMode, FlexDir, FlexWrapMode, Justify, Length, Overflow, PositionMode, Style,
+};
 use taffy::prelude::*;
 
 pub trait TextMeasurer {
@@ -588,9 +590,30 @@ fn to_inset(v: Option<f32>) -> LengthPercentageAuto {
     }
 }
 
+fn to_align(a: Align) -> AlignItems {
+    match a {
+        Align::Start => AlignItems::FlexStart,
+        Align::Center => AlignItems::Center,
+        Align::End => AlignItems::FlexEnd,
+        Align::Stretch => AlignItems::Stretch,
+    }
+}
+
 fn to_taffy_style(st: &Style) -> taffy::Style {
+    let is_grid = st.display == DisplayMode::Grid || st.grid_cols > 0;
+    let gap_x = st.col_gap.unwrap_or(st.gap);
+    let gap_y = st.row_gap.unwrap_or(st.gap);
     taffy::Style {
-        display: Display::Flex,
+        display: if is_grid { Display::Grid } else { Display::Flex },
+        flex_wrap: match st.flex_wrap {
+            FlexWrapMode::NoWrap => FlexWrap::NoWrap,
+            FlexWrapMode::Wrap => FlexWrap::Wrap,
+        },
+        grid_template_columns: if is_grid && st.grid_cols > 0 {
+            vec![fr(1.0_f32); st.grid_cols as usize]
+        } else {
+            Vec::new()
+        },
         position: match st.position {
             PositionMode::Relative => taffy::Position::Relative,
             PositionMode::Absolute => taffy::Position::Absolute,
@@ -605,18 +628,15 @@ fn to_taffy_style(st: &Style) -> taffy::Style {
             FlexDir::Row => FlexDirection::Row,
             FlexDir::Column => FlexDirection::Column,
         },
-        align_items: Some(match st.align_items {
-            Align::Start => AlignItems::FlexStart,
-            Align::Center => AlignItems::Center,
-            Align::End => AlignItems::FlexEnd,
-            Align::Stretch => AlignItems::Stretch,
-        }),
+        align_items: Some(to_align(st.align_items)),
+        align_self: st.align_self.map(to_align),
         justify_content: Some(match st.justify_content {
             Justify::Start => JustifyContent::FlexStart,
             Justify::Center => JustifyContent::Center,
             Justify::End => JustifyContent::FlexEnd,
             Justify::SpaceBetween => JustifyContent::SpaceBetween,
         }),
+        aspect_ratio: st.aspect_ratio,
         size: Size {
             width: to_dim(st.width),
             height: to_dim(st.height),
@@ -642,8 +662,8 @@ fn to_taffy_style(st: &Style) -> taffy::Style {
             left: LengthPercentageAuto::Length(st.margin.left),
         },
         gap: Size {
-            width: LengthPercentage::Length(st.gap),
-            height: LengthPercentage::Length(st.gap),
+            width: LengthPercentage::Length(gap_x),
+            height: LengthPercentage::Length(gap_y),
         },
         flex_grow: st.flex_grow,
         flex_shrink: st.flex_shrink,

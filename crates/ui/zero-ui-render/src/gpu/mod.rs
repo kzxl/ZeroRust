@@ -201,7 +201,7 @@ impl GpuRenderer {
             label: Some("ZeroUI Linear Sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
 
@@ -313,14 +313,23 @@ impl GpuRenderer {
         height: u32,
         bgra: &[u8],
     ) {
+        let w0 = width.max(1);
+        let h0 = height.max(1);
+        let expected_bytes = (w0 as usize) * (h0 as usize) * 4;
+        let mip_level_count = if (w0 >= 512 || h0 >= 512) && bgra.len() >= expected_bytes {
+            ((w0.max(h0) as f32).log2().floor() as u32 + 1).min(5)
+        } else {
+            1
+        };
+
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ZeroImage Texture"),
             size: wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width: w0,
+                height: h0,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
@@ -338,15 +347,47 @@ impl GpuRenderer {
             bgra,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
+                bytes_per_row: Some(w0 * 4),
+                rows_per_image: Some(h0),
             },
             wgpu::Extent3d {
-                width: width.max(1),
-                height: height.max(1),
+                width: w0,
+                height: h0,
                 depth_or_array_layers: 1,
             },
         );
+
+        if mip_level_count > 1 {
+            let mut cur_w = w0;
+            let mut cur_h = h0;
+            let mut prev: Vec<u8> = Vec::new();
+            for level in 1..mip_level_count {
+                let src_slice = if level == 1 { bgra } else { prev.as_slice() };
+                let (next_buf, nw, nh) = downsample_bgra_2x2(src_slice, cur_w, cur_h);
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &texture,
+                        mip_level: level,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &next_buf,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(nw * 4),
+                        rows_per_image: Some(nh),
+                    },
+                    wgpu::Extent3d {
+                        width: nw,
+                        height: nh,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                prev = next_buf;
+                cur_w = nw;
+                cur_h = nh;
+            }
+        }
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -376,4 +417,34 @@ impl GpuRenderer {
     pub fn remove_image(&mut self, handle: ImageHandle) {
         self.images.remove(&handle);
     }
+}
+
+/// 2x2 box-filter downsampler for BGRA8 mipmap generation.
+pub fn downsample_bgra_2x2(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+    let w = w.max(1);
+    let h = h.max(1);
+    let nw = (w / 2).max(1);
+    let nh = (h / 2).max(1);
+    let mut dst = vec![0u8; (nw * nh * 4) as usize];
+    for ny in 0..nh {
+        let sy0 = (ny * 2).min(h - 1);
+        let sy1 = (sy0 + 1).min(h - 1);
+        for nx in 0..nw {
+            let sx0 = (nx * 2).min(w - 1);
+            let sx1 = (sx0 + 1).min(w - 1);
+            let p00 = ((sy0 * w + sx0) * 4) as usize;
+            let p10 = ((sy0 * w + sx1) * 4) as usize;
+            let p01 = ((sy1 * w + sx0) * 4) as usize;
+            let p11 = ((sy1 * w + sx1) * 4) as usize;
+            let out_i = ((ny * nw + nx) * 4) as usize;
+            for c in 0..4 {
+                let sum = src[p00 + c] as u16
+                    + src[p10 + c] as u16
+                    + src[p01 + c] as u16
+                    + src[p11 + c] as u16;
+                dst[out_i + c] = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    (dst, nw, nh)
 }

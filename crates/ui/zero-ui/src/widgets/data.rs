@@ -147,6 +147,7 @@ pub fn z_table_row(
         .gap(8.0)
         .bg(bg)
         .hover_bg(theme.bg_hover)
+        .border_bottom(1.0, theme.border_subtle)
         .items_center()
         .clip();
 
@@ -157,6 +158,7 @@ pub fn z_table_row(
     for (val, width, mono) in cells {
         let label = text(*val)
             .font_size(12.0)
+            .truncate()
             .when(*mono, |t| t.mono())
             .color(if selected {
                 theme.primary_accent
@@ -192,7 +194,7 @@ where
         .px(10.0)
         .gap(8.0)
         .bg(theme.bg_input)
-        .border(1.0, theme.border_subtle)
+        .border_bottom(1.0, theme.border_subtle)
         .items_center();
 
     for col_def in columns {
@@ -222,7 +224,7 @@ where
         .h(24.0)
         .px(10.0)
         .bg(theme.bg_input)
-        .border(1.0, theme.border_subtle)
+        .border_top(1.0, theme.border_subtle)
         .items_center()
         .justify_between()
         .child(

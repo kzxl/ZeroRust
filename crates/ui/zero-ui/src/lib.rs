@@ -11,11 +11,11 @@ pub use app::{
 pub use widgets::{
     scroll_offset_from_pointer, slider_value_from_pointer, z_alert, z_badge, z_breadcrumb,
     z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_card, z_checkbox,
-    z_divider_h, z_divider_v, z_empty_state, z_histogram_bars, z_icon_button, z_kpi_card,
+    z_divider_h, z_divider_v, z_empty_state, z_histogram_bars, z_icon, z_icon_button, z_kpi_card,
     z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view, z_scroll_view_interactive,
     z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
     z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
-    z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState,
+    z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;

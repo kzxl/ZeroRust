@@ -40,7 +40,7 @@ pub fn z_tabs(tabs: &[(&str, ActionId)], active_index: usize, theme: &ZTheme) ->
         .px(8.0)
         .gap(4.0)
         .bg(theme.bg_card)
-        .border(1.0, theme.border_subtle)
+        .border_bottom(1.0, theme.border_subtle)
         .a11y_role(A11yRole::TabList)
         .items_center();
 
@@ -275,6 +275,7 @@ pub fn z_modal(
         .rounded(10.0)
         .bg(theme.bg_card)
         .border(1.0, theme.border_default)
+        .elevation_overlay(theme.is_dark)
         .z_index(101)
         .stop_pointer()
         .focus_trap()

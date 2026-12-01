@@ -1,13 +1,13 @@
 pub mod gpu;
 pub mod text;
 
-pub use gpu::{GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings};
+pub use gpu::{downsample_bgra_2x2, GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings};
 pub use text::{DirtyAtlasSlice, TextEngine};
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zero_ui_core::{Rect, TextCmd, TextMeasurer, ZTheme};
+    use zero_ui_core::{Rect, TextAlign, TextCmd, TextMeasurer, TextOverflow, ZTheme, BORDER_ALL};
 
     #[test]
     fn text_engine_measures_and_rasterizes_vietnamese_glyphs() {
@@ -23,6 +23,8 @@ mod tests {
             font_size: 14.0,
             bold: false,
             mono: true,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
         };
         let mut instances = Vec::new();
@@ -82,6 +84,8 @@ mod tests {
             font_size: 13.0,
             bold: true,
             mono: false,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
         };
         let mut inst1 = Vec::new();
@@ -104,6 +108,8 @@ mod tests {
             font_size: 12.0,
             bold: false,
             mono: true,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 1280.0, 800.0),
         };
         let mut out = Vec::new();
@@ -129,6 +135,8 @@ mod tests {
             font_size: 14.0,
             bold: false,
             mono: false,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
         };
         let mut out = Vec::new();
@@ -150,7 +158,10 @@ mod tests {
                 border_color: zero_ui_core::Color::TRANSPARENT,
                 corner_radius: 0.0,
                 border_width: 0.0,
+                border_sides: BORDER_ALL,
+                shadow_blur: 0.0,
                 clip_rect: rect,
+                clip_radius: 0.0,
             },
             20,
         );
@@ -172,6 +183,8 @@ mod tests {
             font_size: 14.0,
             bold: false,
             mono: false,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
         };
         let mut out = Vec::new();
@@ -189,5 +202,81 @@ mod tests {
         assert!(!engine.take_atlas_reset());
         assert!(!out.is_empty());
         assert!(engine.take_dirty_atlas_rect().is_some());
+    }
+
+    #[test]
+    fn text_align_right_and_ellipsis_truncation_adjust_glyph_positions() {
+        let mut engine = TextEngine::new();
+        let base_cmd = |align: TextAlign, overflow: TextOverflow, w: f32, txt: &str| TextCmd {
+            rect: Rect::new(0.0, 0.0, w, 24.0),
+            text: txt.to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 13.0,
+            bold: false,
+            mono: false,
+            text_align: align,
+            text_overflow: overflow,
+            clip_rect: Rect::new(0.0, 0.0, 400.0, 100.0),
+        };
+
+        let mut left_out = Vec::new();
+        let mut right_out = Vec::new();
+        engine.layout_text_instances(
+            &base_cmd(TextAlign::Left, TextOverflow::Clip, 300.0, "ZeroUI"),
+            1.0,
+            &mut left_out,
+        );
+        engine.layout_text_instances(
+            &base_cmd(TextAlign::Right, TextOverflow::Clip, 300.0, "ZeroUI"),
+            1.0,
+            &mut right_out,
+        );
+        assert!(
+            right_out[0].rect[0] > left_out[0].rect[0] + 100.0,
+            "Right-aligned glyphs should shift toward right edge"
+        );
+
+        let long_txt = "Very long product description that should truncate cleanly";
+        let mut clip_out = Vec::new();
+        let mut ell_out = Vec::new();
+        engine.layout_text_instances(
+            &base_cmd(TextAlign::Left, TextOverflow::Clip, 90.0, long_txt),
+            1.0,
+            &mut clip_out,
+        );
+        engine.layout_text_instances(
+            &base_cmd(TextAlign::Left, TextOverflow::Ellipsis, 90.0, long_txt),
+            1.0,
+            &mut ell_out,
+        );
+        assert!(ell_out.len() < clip_out.len());
+        let max_right = ell_out
+            .iter()
+            .map(|g| g.rect[0] + g.rect[2])
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_right <= 92.0,
+            "Ellipsis glyphs must fit within 90px box, got {max_right}"
+        );
+    }
+
+    #[test]
+    fn bgra_mip_downsample_halves_dimensions_and_averages_pixels() {
+        let mut src = vec![0u8; 4 * 4 * 4];
+        // Fill top-left 2x2 block with [0, 40, 80, 200] and [40, 80, 120, 200] alternating
+        for y in 0..2 {
+            for x in 0..2 {
+                let i = ((y * 4 + x) * 4) as usize;
+                if (x + y) % 2 == 0 {
+                    src[i..i + 4].copy_from_slice(&[0, 40, 80, 200]);
+                } else {
+                    src[i..i + 4].copy_from_slice(&[40, 80, 120, 200]);
+                }
+            }
+        }
+        let (dst, nw, nh) = downsample_bgra_2x2(&src, 4, 4);
+        assert_eq!((nw, nh), (2, 2));
+        assert_eq!(dst.len(), 16);
+        assert_eq!(&dst[0..4], &[20, 60, 100, 200]);
     }
 }

@@ -76,17 +76,29 @@ impl GpuRenderer {
         self.quad_ranges.clear();
         self.text_ranges.clear();
 
-        let make_quad = |q: &zero_ui_core::QuadCmd| QuadInstance {
-            rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
-            bg_color: q.bg_color.to_array(),
-            border_color: q.border_color.to_array(),
-            clip_rect: [
-                q.clip_rect.x * scale,
-                q.clip_rect.y * scale,
-                q.clip_rect.w * scale,
-                q.clip_rect.h * scale,
-            ],
-            params: [q.corner_radius * scale, q.border_width * scale, 0.0, 0.0],
+        let make_quad = |q: &zero_ui_core::QuadCmd| {
+            let p2 = if q.border_width > 0.0 {
+                q.border_sides as f32
+            } else {
+                q.shadow_blur * scale
+            };
+            QuadInstance {
+                rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
+                bg_color: q.bg_color.to_array(),
+                border_color: q.border_color.to_array(),
+                clip_rect: [
+                    q.clip_rect.x * scale,
+                    q.clip_rect.y * scale,
+                    q.clip_rect.w * scale,
+                    q.clip_rect.h * scale,
+                ],
+                params: [
+                    q.corner_radius * scale,
+                    q.border_width * scale,
+                    p2,
+                    q.clip_radius * scale,
+                ],
+            }
         };
 
         let layered = draw_list.has_layers
@@ -122,7 +134,7 @@ impl GpuRenderer {
                 q.clip_rect.w * scale,
                 q.clip_rect.h * scale,
             ],
-            params: [0.0, 1.0, 0.0, 0.0],
+            params: [0.0, 1.0, 15.0, 0.0],
         }));
         timings.quad_count = self.quad_scratch.len();
         timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;

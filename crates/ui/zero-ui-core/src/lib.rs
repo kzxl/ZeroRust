@@ -8,11 +8,13 @@ pub mod tree;
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
-    box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, ChannelMode,
+    box_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static, ActionId, ChannelMode,
     Element, ElementKind, ImageFit, ImageTransform,
 };
 pub use style::{
-    Align, CursorKind, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style,
+    Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
+    PositionMode, Style, TextAlign, TextOverflow, BORDER_ALL, BORDER_BOTTOM, BORDER_LEFT,
+    BORDER_RIGHT, BORDER_TOP,
 };
 pub use theme::{Color, ZTheme};
 pub use tree::{
@@ -581,5 +583,78 @@ mod tests {
             assert_eq!(t.channel, mode);
             assert_eq!((t.to_shader_flags() >> 8) & 7, bits);
         }
+    }
+
+    #[test]
+    fn grid_and_flex_wrap_layout_arrange_children_into_columns_and_rows() {
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+
+        let g = grid(2)
+            .w(210.0)
+            .col_gap(10.0)
+            .row_gap(10.0)
+            .child(box_el().h(40.0).bg(Color::hex(0x0284C7)))
+            .child(box_el().h(40.0).bg(Color::hex(0x0284C7)))
+            .child(box_el().h(40.0).bg(Color::hex(0x0284C7)))
+            .child(box_el().h(40.0).bg(Color::hex(0x0284C7)));
+        tree.build_and_layout(g, 210.0, 200.0, &mut measurer);
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 210.0, 200.0), None, false, &mut dl);
+        assert_eq!(dl.quads.len(), 4);
+        assert!((dl.quads[0].rect.x - 0.0).abs() < 0.5);
+        assert!((dl.quads[1].rect.x - 110.0).abs() < 0.5);
+        assert!((dl.quads[2].rect.x - 0.0).abs() < 0.5);
+        assert!((dl.quads[2].rect.y - 50.0).abs() < 0.5);
+        assert!((dl.quads[3].rect.x - 110.0).abs() < 0.5);
+        assert!((dl.quads[3].rect.y - 50.0).abs() < 0.5);
+
+        let w = row()
+            .w(120.0)
+            .h(100.0)
+            .flex_wrap()
+            .gap(10.0)
+            .align_self(Align::Start)
+            .child(box_el().w(50.0).h(30.0).no_shrink().bg(Color::hex(0x0284C7)))
+            .child(box_el().w(50.0).h(30.0).no_shrink().bg(Color::hex(0x0284C7)))
+            .child(box_el().w(50.0).h(30.0).no_shrink().bg(Color::hex(0x0284C7)));
+        tree.build_and_layout(w, 120.0, 100.0, &mut measurer);
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 120.0, 100.0), None, false, &mut dl);
+        assert_eq!(dl.quads.len(), 3);
+        assert!((dl.quads[0].rect.y - 0.0).abs() < 0.5);
+        assert!((dl.quads[1].rect.x - 60.0).abs() < 0.5);
+        assert!(dl.quads[2].rect.y >= 35.0, "3rd wrapped child must move to row 2");
+        assert!((dl.quads[2].rect.x - 0.0).abs() < 0.5);
+    }
+
+    #[test]
+    fn shadow_per_side_border_opacity_and_rounded_clip_emit_commands() {
+        let root = col()
+            .w(200.0)
+            .h(100.0)
+            .clip()
+            .rounded(8.0)
+            .opacity(0.5)
+            .child(
+                box_el()
+                    .w(100.0)
+                    .h(40.0)
+                    .bg(Color::hex(0xFFFFFF))
+                    .border_bottom(1.0, Color::hex(0x000000))
+                    .shadow(10.0, 2.0, Color::rgba_u8(0, 0, 0, 200)),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 200.0, 100.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 200.0, 100.0), None, false, &mut dl);
+        assert_eq!(dl.quads.len(), 2);
+        assert!((dl.quads[0].shadow_blur - 10.0).abs() < 0.01);
+        assert!((dl.quads[0].bg_color.a - (200.0 / 255.0) * 0.5).abs() < 0.02);
+        assert_eq!(dl.quads[1].border_sides, BORDER_BOTTOM);
+        assert!((dl.quads[1].bg_color.a - 0.5).abs() < 0.01);
+        assert!((dl.quads[1].clip_radius - 8.0).abs() < 0.01);
     }
 }

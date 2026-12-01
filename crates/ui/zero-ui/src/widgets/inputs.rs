@@ -1,6 +1,6 @@
+use crate::widgets::icons::{z_icon, ZIcon};
 use zero_ui_core::{
-    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, CursorKind, Element,
-    Rect, ZTheme,
+    box_el, col, row, spacer, text, A11yRole, ActionId, Color, CursorKind, Element, Rect, ZTheme,
 };
 
 pub use super::text_input::{z_text_input, z_text_input_state, TextInputState};
@@ -11,7 +11,18 @@ pub fn z_checkbox(label: &str, checked: bool, action: ActionId, theme: &ZTheme) 
     } else {
         (theme.bg_input, theme.border_default)
     };
-    let check_glyph = if checked { "v" } else { "" };
+
+    let mut box_inner = box_el()
+        .w(16.0)
+        .h(16.0)
+        .rounded(4.0)
+        .bg(box_bg)
+        .border(1.0, box_border)
+        .items_center()
+        .justify_center();
+    if checked {
+        box_inner = box_inner.child(z_icon(ZIcon::Check, 11.0, Color::hex(0xFFFFFF)));
+    }
 
     row()
         .h(26.0)
@@ -26,23 +37,7 @@ pub fn z_checkbox(label: &str, checked: bool, action: ActionId, theme: &ZTheme) 
         .a11y_label(label)
         .a11y_toggled(checked)
         .on_click(action)
-        .child(
-            box_el()
-                .w(16.0)
-                .h(16.0)
-                .rounded(4.0)
-                .bg(box_bg)
-                .border(1.0, box_border)
-                .items_center()
-                .justify_center()
-                .child(
-                    text(check_glyph)
-                        .font_size(11.0)
-                        .bold()
-                        .mono()
-                        .color(Color::hex(0xFFFFFF)),
-                ),
-        )
+        .child(box_inner)
         .child(text(label).font_size(12.5).color(theme.text_primary))
 }
 
@@ -262,7 +257,7 @@ fn build_slider(
                         .items_center()
                         .justify_center()
                         .on_click(dec_action)
-                        .child(text_static("-").font_size(12.0).bold().mono().color(theme.text_primary)),
+                        .child(z_icon(ZIcon::Minus, 10.0, theme.text_primary)),
                 )
                 .child(track)
                 .child(
@@ -278,7 +273,7 @@ fn build_slider(
                         .items_center()
                         .justify_center()
                         .on_click(inc_action)
-                        .child(text_static("+").font_size(12.0).bold().mono().color(theme.text_primary)),
+                        .child(z_icon(ZIcon::Plus, 10.0, theme.text_primary)),
                 ),
         )
 }
@@ -320,12 +315,15 @@ pub fn z_select(
             .a11y_value(current)
             .on_click(toggle_action)
             .child(text(current).font_size(12.5).color(theme.text_primary))
-            .child(
-                text_static(if expanded { "^" } else { "v" })
-                    .font_size(11.0)
-                    .mono()
-                    .color(theme.text_muted),
-            ),
+            .child(z_icon(
+                if expanded {
+                    ZIcon::ChevronUp
+                } else {
+                    ZIcon::ChevronDown
+                },
+                11.0,
+                theme.text_muted,
+            )),
     );
 
     if expanded {
@@ -340,6 +338,7 @@ pub fn z_select(
             .rounded(6.0)
             .bg(theme.bg_card)
             .border(1.0, theme.border_default)
+            .elevation_overlay(theme.is_dark)
             .z_index(40);
 
         for (opt, action) in options {
