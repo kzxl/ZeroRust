@@ -1,12 +1,13 @@
 use crate::a11y::{A11yProps, A11yRole};
 use crate::canvas::{CanvasOp, CanvasPainter};
-use crate::draw::ImageHandle;
+use crate::custom_paint::{CustomHitTest, CustomPainter, HitRegion, PaintCtx, ZWidget};
+use crate::draw::{ImageHandle, Rect};
 use crate::style::{
     Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
     PositionMode, Style, TextAlign, TextOverflow, BORDER_ALL, BORDER_BOTTOM, BORDER_LEFT,
     BORDER_RIGHT, BORDER_TOP,
 };
-use crate::theme::Color;
+use crate::theme::{Color, ZTheme};
 use std::borrow::Cow;
 
 pub type ActionId = u64;
@@ -152,6 +153,8 @@ pub struct Element {
     pub focus_trap: bool,
     pub disabled: bool,
     pub portal: bool,
+    pub custom_paint: Option<CustomPainter>,
+    pub hit_region: Option<HitRegion>,
 }
 
 impl Element {
@@ -170,7 +173,46 @@ impl Element {
             focus_trap: false,
             disabled: false,
             portal: false,
+            custom_paint: None,
+            hit_region: None,
         }
+    }
+
+    pub fn custom_paint<F: Fn(&mut PaintCtx<'_>) + Send + Sync + 'static>(mut self, f: F) -> Self {
+        self.custom_paint = Some(CustomPainter::new(f));
+        self
+    }
+
+    pub fn hit_region(mut self, region: HitRegion) -> Self {
+        self.hit_region = Some(region);
+        self
+    }
+
+    pub fn hit_circle(mut self) -> Self {
+        self.hit_region = Some(HitRegion::Circle);
+        self
+    }
+
+    pub fn hit_ring(mut self, inner_ratio: f32) -> Self {
+        self.hit_region = Some(HitRegion::Ring { inner_ratio });
+        self
+    }
+
+    pub fn hit_rounded(mut self, radius: f32) -> Self {
+        self.hit_region = Some(HitRegion::RoundedRect(radius));
+        self
+    }
+
+    pub fn hit_test_fn<F: Fn(f32, f32, Rect) -> bool + Send + Sync + 'static>(
+        mut self,
+        f: F,
+    ) -> Self {
+        self.hit_region = Some(HitRegion::Custom(CustomHitTest::new(f)));
+        self
+    }
+
+    pub fn child_widget<W: ZWidget>(self, widget: W, theme: &ZTheme) -> Self {
+        self.child(widget.render(theme))
     }
 
     pub fn p(mut self, v: f32) -> Self {

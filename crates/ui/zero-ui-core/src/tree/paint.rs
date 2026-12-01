@@ -160,7 +160,10 @@ impl UiTree {
         }
 
         if !eff_clipped
-            && rect.contains(x, y)
+            && node
+                .hit_region
+                .as_ref()
+                .map_or_else(|| rect.contains(x, y), |region| region.contains(x, y, rect))
             && (node.on_click.is_some()
                 || node.on_drag.is_some()
                 || node.stop_pointer
@@ -542,6 +545,22 @@ impl UiTree {
                     }
                 }
             }
+        }
+
+        if let Some(ref painter) = node.custom_paint {
+            let mut paint_ctx = crate::custom_paint::PaintCtx::new(
+                rect,
+                next_clip,
+                next_clip_radius,
+                effective_z,
+                eff_opacity,
+                is_hovered,
+                is_pressed,
+                is_focused,
+                eff_disabled,
+                out,
+            );
+            painter.paint(&mut paint_ctx);
         }
 
         let eff_focus_ring = node.style.focus_ring_color.unwrap_or(focus_ring_color);

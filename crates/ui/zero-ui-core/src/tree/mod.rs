@@ -4,6 +4,7 @@ mod paint;
 pub use paint::{compute_image_rect, HitResult};
 
 use crate::a11y::A11yProps;
+use crate::custom_paint::{CustomPainter, HitRegion};
 use crate::draw::Rect;
 use crate::element::{ActionId, Element, ElementKind};
 use crate::style::{
@@ -67,6 +68,8 @@ pub(super) struct ArenaNode {
     pub(super) disabled: bool,
     pub(super) portal: bool,
     pub(super) has_portal: bool,
+    pub(super) custom_paint: Option<CustomPainter>,
+    pub(super) hit_region: Option<HitRegion>,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
@@ -266,6 +269,8 @@ impl UiTree {
             disabled: el.disabled,
             portal: is_portal,
             has_portal: is_portal,
+            custom_paint: el.custom_paint,
+            hit_region: el.hit_region,
         });
         self.live_count += 1;
         stats.created_nodes += 1;
@@ -351,6 +356,8 @@ impl UiTree {
             node.focus_trap = el.focus_trap;
             node.disabled = el.disabled;
             node.portal = el.portal;
+            node.custom_paint = el.custom_paint;
+            node.hit_region = el.hit_region;
 
             match (&mut node.kind, el.kind) {
                 (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {

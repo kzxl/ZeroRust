@@ -1,6 +1,7 @@
 use crate::widgets::icons::{z_icon, ZIcon};
 use zero_ui_core::{
     box_el, col, row, spacer, text, A11yRole, ActionId, Color, CursorKind, Element, ZTheme,
+    ZWidget,
 };
 
 /// Deep style token bag for `ZButton` covering solid/gradient fills, borders, text states, and elevation.
@@ -526,5 +527,17 @@ impl<'a> ZCard<'a> {
 impl From<ZCard<'_>> for Element {
     fn from(card: ZCard<'_>) -> Self {
         card.build()
+    }
+}
+
+impl ZWidget for ZButton<'_> {
+    fn render(self, _theme: &ZTheme) -> Element {
+        self.build()
+    }
+}
+
+impl ZWidget for ZCard<'_> {
+    fn render(self, _theme: &ZTheme) -> Element {
+        self.build()
     }
 }

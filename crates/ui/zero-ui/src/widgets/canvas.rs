@@ -182,6 +182,7 @@ pub fn z_knob(
     .w(sz)
     .h(sz)
     .no_shrink()
+    .hit_circle()
     .cursor(CursorKind::Pointer)
     .a11y_role(A11yRole::Slider)
     .a11y_label(label)
@@ -197,4 +198,125 @@ pub fn z_knob(
             .child(dial)
             .child(text(label).font_size(theme.font_size_sm).color(theme.text_muted))
     }
+}
+
+/// Responsive flex-width sparkline chart powered by `Element::custom_paint` that adapts to computed Taffy layout bounds.
+pub fn z_sparkline_auto(
+    samples: Vec<f32>,
+    height: f32,
+    color: Color,
+    fill_area: bool,
+    theme: &ZTheme,
+) -> Element {
+    let h = height.max(24.0);
+    let grid_line = theme.border_default.with_alpha(0.45);
+    let hover_color = color.lighten(0.18);
+
+    box_el()
+        .w_full()
+        .h(h)
+        .rounded(theme.radius_md)
+        .bg(theme.bg_input)
+        .border(1.0, theme.border_subtle)
+        .hover_border(theme.primary_accent)
+        .clip()
+        .custom_paint(move |ctx| {
+            let w = ctx.rect.w;
+            let ch = ctx.rect.h;
+            if w <= 12.0 || ch <= 12.0 {
+                return;
+            }
+            let pad_x = 6.0;
+            let pad_y = 5.0;
+            ctx.line((pad_x, ch * 0.5), (w - pad_x, ch * 0.5), 1.0, grid_line);
+            if samples.len() < 2 {
+                return;
+            }
+            let mut min_v = f32::INFINITY;
+            let mut max_v = f32::NEG_INFINITY;
+            for &s in &samples {
+                if s.is_finite() {
+                    min_v = min_v.min(s);
+                    max_v = max_v.max(s);
+                }
+            }
+            if !min_v.is_finite() || !max_v.is_finite() {
+                return;
+            }
+            let span = (max_v - min_v).max(1e-4);
+            let inner_w = (w - pad_x * 2.0).max(1.0);
+            let inner_h = (ch - pad_y * 2.0).max(1.0);
+            let last_idx = (samples.len() - 1) as f32;
+            let line_col = if ctx.is_hovered { hover_color } else { color };
+
+            let mut pts = Vec::with_capacity(samples.len());
+            for (i, &v) in samples.iter().enumerate() {
+                let norm = ((v - min_v) / span).clamp(0.0, 1.0);
+                pts.push((
+                    pad_x + (i as f32 / last_idx) * inner_w,
+                    pad_y + (1.0 - norm) * inner_h,
+                ));
+            }
+            if fill_area {
+                ctx.area_chart(&pts, ch - pad_y, line_col.with_alpha(0.18), 1.8, line_col);
+            } else {
+                ctx.polyline(&pts, 1.8, line_col, false);
+            }
+            if let Some(&last) = pts.last() {
+                ctx.circle_fill(last, if ctx.is_hovered { 3.5 } else { 2.8 }, line_col);
+            }
+        })
+}
+
+/// Multi-segment GPU SDF donut chart with ring-exact non-rectangular hit-testing.
+pub fn z_donut_chart(
+    slices: Vec<(f32, Color)>,
+    size: f32,
+    thickness: f32,
+    action: Option<ActionId>,
+    theme: &ZTheme,
+) -> Element {
+    let sz = size.max(48.0);
+    let sw = thickness.clamp(4.0, sz * 0.42);
+    let outer_r = (sz * 0.5).max(1.0);
+    let inner_ratio = ((outer_r - sw) / outer_r).clamp(0.1, 0.92);
+    let track_color = theme.border_subtle;
+
+    let mut el = box_el()
+        .w(sz)
+        .h(sz)
+        .no_shrink()
+        .hit_ring(inner_ratio)
+        .a11y_role(A11yRole::Group)
+        .a11y_label("Donut Chart")
+        .custom_paint(move |ctx| {
+            let c = (ctx.rect.w * 0.5, ctx.rect.h * 0.5);
+            let r = (ctx.rect.w.min(ctx.rect.h) * 0.5 - sw * 0.5 - 1.5).max(4.0);
+            ctx.arc(c, r, 0.0, 360.0, sw, track_color);
+
+            let total: f32 = slices
+                .iter()
+                .map(|(v, _)| if v.is_finite() && *v > 0.0 { *v } else { 0.0 })
+                .sum();
+            if total <= 1e-5 {
+                return;
+            }
+            let gap_deg = if slices.len() > 1 { 2.0 } else { 0.0 };
+            let mut start_deg = -90.0f32;
+            for &(val, col) in &slices {
+                if !val.is_finite() || val <= 0.0 {
+                    continue;
+                }
+                let raw_sweep = (val / total) * 360.0;
+                let sweep = (raw_sweep - gap_deg).max(0.5);
+                let eff_w = if ctx.is_hovered { sw + 1.5 } else { sw };
+                ctx.arc(c, r, start_deg, sweep, eff_w, col);
+                start_deg += raw_sweep;
+            }
+        });
+
+    if let Some(act) = action {
+        el = el.cursor(CursorKind::Pointer).on_click(act);
+    }
+    el
 }

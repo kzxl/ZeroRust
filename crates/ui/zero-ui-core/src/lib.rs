@@ -1,6 +1,7 @@
 pub mod a11y;
 pub mod anim;
 pub mod canvas;
+pub mod custom_paint;
 pub mod draw;
 pub mod element;
 pub mod style;
@@ -10,6 +11,7 @@ pub mod tree;
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use anim::{clamp_overlay_pos, Spring, Tween};
 pub use canvas::{CanvasOp, CanvasPainter, VectorCmd, VectorKind};
+pub use custom_paint::{CustomHitTest, CustomPainter, HitRegion, PaintCtx, ZWidget};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
     action_id, box_el, canvas_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static,
@@ -933,5 +935,109 @@ mod tests {
         // Mutating only canvas operations skips Taffy layout completely.
         tree.build_and_layout(build_scene(240.0), 300.0, 220.0, &mut measurer);
         assert!(tree.last_reconcile_stats().layout_skipped);
+    }
+
+    #[test]
+    fn custom_paint_receives_computed_layout_rect_and_hover_state_without_relayout() {
+        let act = action_id("c3.paint_btn");
+        let make_root = |marker: f32| {
+            row()
+                .w(400.0)
+                .h(100.0)
+                .p(10.0)
+                .child(box_el().w(80.0).h(80.0).no_shrink())
+                .child(
+                    box_el()
+                        .flex_1()
+                        .h(80.0)
+                        .on_click(act)
+                        .custom_paint(move |ctx| {
+                            // Computed width = 400 - 20 (pad) - 80 = 300.0!
+                            ctx.rect_gradient(
+                                Rect::new(0.0, 0.0, ctx.rect.w, ctx.rect.h),
+                                Color::hex(0x0EA5E9),
+                                Color::hex(0x6366F1),
+                                90.0,
+                                6.0,
+                            );
+                            let line_col = if ctx.is_hovered {
+                                Color::hex(0xFACC15)
+                            } else {
+                                Color::hex(0xFFFFFF)
+                            };
+                            ctx.line((0.0, marker), (ctx.rect.w, marker), 2.0, line_col);
+                            ctx.text(8.0, 8.0, 120.0, "Custom", 12.0, line_col, true, false);
+                        }),
+                )
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(make_root(15.0), 400.0, 100.0, &mut measurer);
+
+        let mut dl_idle = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 400.0, 100.0), None, false, &mut dl_idle);
+        assert_eq!(dl_idle.quads.len(), 1);
+        assert!((dl_idle.quads[0].rect.x - 90.0).abs() < 0.01);
+        assert!((dl_idle.quads[0].rect.w - 300.0).abs() < 0.01);
+        assert_eq!(dl_idle.vectors.len(), 1);
+        assert!((dl_idle.vectors[0].p1[0] - 390.0).abs() < 0.01);
+        assert_eq!(dl_idle.vectors[0].stroke_color, Color::hex(0xFFFFFF));
+        assert_eq!(dl_idle.texts.len(), 1);
+
+        let mut dl_hover = DrawList::default();
+        tree.collect_draw_list(
+            Rect::new(0.0, 0.0, 400.0, 100.0),
+            Some(act),
+            false,
+            &mut dl_hover,
+        );
+        assert_eq!(dl_hover.vectors[0].stroke_color, Color::hex(0xFACC15));
+        assert_eq!(dl_hover.texts[0].color, Color::hex(0xFACC15));
+
+        tree.build_and_layout(make_root(25.0), 400.0, 100.0, &mut measurer);
+        assert!(tree.last_reconcile_stats().layout_skipped);
+    }
+
+    #[test]
+    fn non_rectangular_hit_regions_circle_ring_rounded_and_custom_work() {
+        let a_circle = action_id("c3.circle");
+        let a_ring = action_id("c3.ring");
+        let a_round = action_id("c3.round");
+        let a_custom = action_id("c3.tri");
+
+        let root = row()
+            .w(400.0)
+            .h(100.0)
+            .child(box_el().w(100.0).h(100.0).hit_circle().on_click(a_circle))
+            .child(box_el().w(100.0).h(100.0).hit_ring(0.5).on_click(a_ring))
+            .child(box_el().w(100.0).h(100.0).hit_rounded(25.0).on_click(a_round))
+            .child(
+                box_el()
+                    .w(100.0)
+                    .h(100.0)
+                    .hit_test_fn(|lx, ly, r| lx + ly <= r.w) // upper-left triangle
+                    .on_click(a_custom),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 400.0, 100.0, &mut measurer);
+
+        // Circle [0..100, 0..100]: corner misses, center hits.
+        assert_eq!(tree.hit_test(4.0, 4.0), None);
+        assert_eq!(tree.hit_test(50.0, 50.0), Some(a_circle));
+
+        // Ring [100..200, 0..100]: center hole misses, annulus hits.
+        assert_eq!(tree.hit_test(150.0, 50.0), None);
+        assert_eq!(tree.hit_test(185.0, 50.0), Some(a_ring));
+
+        // RoundedRect(25) [200..300, 0..100]: extreme corner misses, edge midpoint hits.
+        assert_eq!(tree.hit_test(202.0, 2.0), None);
+        assert_eq!(tree.hit_test(250.0, 5.0), Some(a_round));
+
+        // Custom triangle [300..400, 0..100]: upper-left hits, bottom-right misses.
+        assert_eq!(tree.hit_test(320.0, 20.0), Some(a_custom));
+        assert_eq!(tree.hit_test(380.0, 80.0), None);
     }
 }

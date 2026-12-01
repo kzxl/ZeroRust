@@ -13,7 +13,7 @@ pub use buttons::{
     z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_icon_button,
     z_segmented_control, z_toggle_button,
 };
-pub use canvas::{z_canvas, z_knob, z_radial_gauge, z_sparkline};
+pub use canvas::{z_canvas, z_donut_chart, z_knob, z_radial_gauge, z_sparkline, z_sparkline_auto};
 pub use custom::{ButtonStyle, CardStyle, ZButton, ZCard};
 pub use data::{
     z_data_grid, z_data_grid_row, z_data_grid_row_cells, z_histogram_bars, z_kpi_card, z_list_item,
