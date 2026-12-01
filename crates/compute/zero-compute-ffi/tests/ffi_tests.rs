@@ -116,11 +116,9 @@ fn test_ffi_paged_attention() {
     let k_cache = [1.0f32; 16];
     let v_cache = [
         // Physical block 0 (logical block 1: token 2)
-        2.0f32, 4.0, 6.0, 8.0,
-        0.0, 0.0, 0.0, 0.0,
+        2.0f32, 4.0, 6.0, 8.0, 0.0, 0.0, 0.0, 0.0,
         // Physical block 1 (logical block 0: tokens 0 & 1)
-        2.0, 4.0, 6.0, 8.0,
-        2.0, 4.0, 6.0, 8.0,
+        2.0, 4.0, 6.0, 8.0, 2.0, 4.0, 6.0, 8.0,
     ];
     let block_table = [1i32, 0];
     let mut out = [0.0f32; 8];
@@ -291,6 +289,3 @@ fn test_ffi_graphics_reexports() {
     }
     assert_eq!(gray[1], 255);
 }
-
-
-

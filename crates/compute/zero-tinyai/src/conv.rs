@@ -51,7 +51,8 @@ impl<const KERNEL: usize> QuantizedConv1D<KERNEL> {
         }
 
         for i in 0..out_len {
-            let dot = unsafe { zero_simd::dot_i8(KERNEL, self.weights.as_ptr(), input.as_ptr().add(i)) };
+            let dot =
+                unsafe { zero_simd::dot_i8(KERNEL, self.weights.as_ptr(), input.as_ptr().add(i)) };
             let acc = self.bias.saturating_add(dot);
             let mut val = requantize_i32(acc, self.multiplier, self.shift);
             if apply_relu {

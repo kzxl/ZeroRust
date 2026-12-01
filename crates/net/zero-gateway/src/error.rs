@@ -39,7 +39,10 @@ impl fmt::Display for GatewayError {
                 write!(f, "No route matched request path: '{path}'")
             }
             Self::NoHealthyUpstream { cluster_id } => {
-                write!(f, "No healthy upstream destination for cluster: '{cluster_id}'")
+                write!(
+                    f,
+                    "No healthy upstream destination for cluster: '{cluster_id}'"
+                )
             }
             Self::RateLimitExceeded { limit } => {
                 write!(f, "Rate limit exceeded ({limit} req/s)")

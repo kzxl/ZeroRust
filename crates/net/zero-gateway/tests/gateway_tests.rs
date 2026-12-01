@@ -38,10 +38,14 @@ fn test_prefix_trie_routing() {
     }));
 
     // Longest prefix match
-    let match_order = trie.match_path("/api/v1/orders/123").expect("Must match orders");
+    let match_order = trie
+        .match_path("/api/v1/orders/123")
+        .expect("Must match orders");
     assert_eq!(match_order.route_id, "orders-api");
 
-    let match_root = trie.match_path("/api/v2/users").expect("Must fallback to root");
+    let match_root = trie
+        .match_path("/api/v2/users")
+        .expect("Must fallback to root");
     assert_eq!(match_root.route_id, "root-api");
 
     let match_none = trie.match_path("/other/resource");

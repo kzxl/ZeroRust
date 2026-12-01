@@ -20,7 +20,11 @@ where
 }
 
 /// Range partitioning utility for parallel workers.
-pub fn calculate_chunk_ranges(total: usize, num_workers: usize, min_chunk: usize) -> impl Iterator<Item = (usize, usize)> {
+pub fn calculate_chunk_ranges(
+    total: usize,
+    num_workers: usize,
+    min_chunk: usize,
+) -> impl Iterator<Item = (usize, usize)> {
     let chunk_size = ((total + num_workers - 1) / num_workers).max(min_chunk);
     let num_chunks = (total + chunk_size - 1) / chunk_size;
 

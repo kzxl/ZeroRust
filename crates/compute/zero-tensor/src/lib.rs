@@ -30,4 +30,3 @@ pub use paged_attention::paged_attention_f32;
 pub use quant::{gemv_fp8, gemv_q4_0, gemv_q4_k, gemv_q8_0};
 #[cfg(feature = "std")]
 pub use transformer::{transformer_layer_f32, transformer_layer_q4_0};
-

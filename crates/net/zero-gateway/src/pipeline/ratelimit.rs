@@ -40,9 +40,12 @@ impl TokenBucket {
             // Refill tokens proportional to elapsed time
             let refill = ((elapsed_ms * self.rate_per_sec as u64) / 1000) as u32;
             if refill > 0 {
-                let _ = self
-                    .last_refill_ms
-                    .compare_exchange_weak(last_ms, now_ms, Ordering::AcqRel, Ordering::Relaxed);
+                let _ = self.last_refill_ms.compare_exchange_weak(
+                    last_ms,
+                    now_ms,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                );
 
                 let current = self.tokens.load(Ordering::Relaxed);
                 let new_tokens = (current + refill).min(self.rate_per_sec);

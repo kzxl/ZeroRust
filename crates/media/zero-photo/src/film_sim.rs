@@ -61,13 +61,13 @@ impl FilmStock {
             FilmStock::CineStill800T => FilmProfile {
                 sat_scale: 256,
                 cross_talk: 10,
-                u_tint: 18,          // Cool tungsten shadows
-                v_tint: 32,          // Distinct warm-red halation glow
+                u_tint: 18, // Cool tungsten shadows
+                v_tint: 32, // Distinct warm-red halation glow
                 contrast_slope: 270,
                 black_level: 4,
             },
             FilmStock::KodakTriX => FilmProfile {
-                sat_scale: 0,        // Pure Monochrome
+                sat_scale: 0, // Pure Monochrome
                 cross_talk: 0,
                 u_tint: 0,
                 v_tint: 0,
@@ -75,7 +75,7 @@ impl FilmStock {
                 black_level: 2,
             },
             FilmStock::FujiClassicChrome => FilmProfile {
-                sat_scale: 195,      // Muted documentary color
+                sat_scale: 195, // Muted documentary color
                 cross_talk: -10,
                 u_tint: -4,
                 v_tint: -6,
@@ -84,14 +84,14 @@ impl FilmStock {
             },
             FilmStock::KodakKodachrome64 => FilmProfile {
                 sat_scale: 280,
-                cross_talk: -25,     // Iconic vintage Kodachrome palette
-                u_tint: -12,         // Warm yellow cast
-                v_tint: 24,          // Rich vermilion reds
+                cross_talk: -25, // Iconic vintage Kodachrome palette
+                u_tint: -12,     // Warm yellow cast
+                v_tint: 24,      // Rich vermilion reds
                 contrast_slope: 275,
                 black_level: 3,
             },
             FilmStock::IlfordHp5 => FilmProfile {
-                sat_scale: 0,        // Monochrome
+                sat_scale: 0, // Monochrome
                 cross_talk: 0,
                 u_tint: 0,
                 v_tint: 0,
@@ -101,8 +101,8 @@ impl FilmStock {
             FilmStock::SepiaVintage => FilmProfile {
                 sat_scale: 0,
                 cross_talk: 0,
-                u_tint: -22,         // Golden Amber
-                v_tint: 18,          // Warm Sepia Brown
+                u_tint: -22, // Golden Amber
+                v_tint: 18,  // Warm Sepia Brown
                 contrast_slope: 220,
                 black_level: 12,
             },
@@ -110,8 +110,23 @@ impl FilmStock {
     }
 
     #[inline(always)]
-    pub fn apply_yuv422_pair(self, profile: &FilmProfile, y0: &mut u8, y1: &mut u8, u: &mut u8, v: &mut u8) {
-        self.apply_yuv422_pair_with_options(profile, crate::bw_filter::BwFilter::None, 0, y0, y1, u, v);
+    pub fn apply_yuv422_pair(
+        self,
+        profile: &FilmProfile,
+        y0: &mut u8,
+        y1: &mut u8,
+        u: &mut u8,
+        v: &mut u8,
+    ) {
+        self.apply_yuv422_pair_with_options(
+            profile,
+            crate::bw_filter::BwFilter::None,
+            0,
+            y0,
+            y1,
+            u,
+            v,
+        );
     }
 
     #[inline(always)]

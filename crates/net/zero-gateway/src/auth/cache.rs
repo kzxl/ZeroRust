@@ -48,7 +48,11 @@ impl TokenCache {
     /// Stores validated claims in cache with a TTL (e.g. 60 seconds or until token expiration).
     pub fn insert(&self, token: String, claims: JwtClaims, ttl_sec: u64) {
         let now = current_time_sec();
-        let token_exp = if claims.exp > 0 { claims.exp } else { now + ttl_sec };
+        let token_exp = if claims.exp > 0 {
+            claims.exp
+        } else {
+            now + ttl_sec
+        };
         let cached_until = (now + ttl_sec).min(token_exp);
 
         let mut guard = self.entries.write();

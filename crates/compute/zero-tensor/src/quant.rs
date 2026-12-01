@@ -446,7 +446,14 @@ pub unsafe fn gemv_q4_k(
 
     if n_rows < 32 {
         for r in 0..n_rows {
-            zero_simd::compute_q4_k_row(r, ptr_weight, p_act, p_dst, row_byte_stride, num_super_blocks);
+            zero_simd::compute_q4_k_row(
+                r,
+                ptr_weight,
+                p_act,
+                p_dst,
+                row_byte_stride,
+                num_super_blocks,
+            );
         }
     } else {
         let weight_addr = ptr_weight as usize;
@@ -458,7 +465,14 @@ pub unsafe fn gemv_q4_k(
             let local_act = act_addr as *const f32;
             let local_dst = dst_addr as *mut f32;
             unsafe {
-                zero_simd::compute_q4_k_row(r, local_w, local_act, local_dst, row_byte_stride, num_super_blocks);
+                zero_simd::compute_q4_k_row(
+                    r,
+                    local_w,
+                    local_act,
+                    local_dst,
+                    row_byte_stride,
+                    num_super_blocks,
+                );
             }
         });
     }

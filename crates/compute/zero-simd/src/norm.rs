@@ -12,13 +12,7 @@ use core::arch::aarch64::*;
 ///
 /// # Safety
 /// Pointers `x`, `weight`, and `dst` must point to valid allocations of length `n`.
-pub unsafe fn rms_norm(
-    n: usize,
-    x: *const f32,
-    weight: *const f32,
-    dst: *mut f32,
-    eps: f32,
-) {
+pub unsafe fn rms_norm(n: usize, x: *const f32, weight: *const f32, dst: *mut f32, eps: f32) {
     if n == 0 {
         return;
     }

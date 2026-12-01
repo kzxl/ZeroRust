@@ -174,26 +174,47 @@ impl GpuDevice {
     }
 
     /// Allocates device memory buffer.
-    pub fn create_buffer(&self, size_bytes: usize, usage: GpuBufferUsage) -> Result<GpuBuffer, ComputeError> {
+    pub fn create_buffer(
+        &self,
+        size_bytes: usize,
+        usage: GpuBufferUsage,
+    ) -> Result<GpuBuffer, ComputeError> {
         if size_bytes == 0 {
             return Err(ComputeError::InvalidDimensions);
         }
-        let id = self.next_buffer_id.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        let id = self
+            .next_buffer_id
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         Ok(GpuBuffer::new(id, size_bytes, usage))
     }
 
     /// Compiles a compute shader pipeline from WGSL / SPIR-V source.
-    pub fn create_compute_pipeline(&self, desc: GpuPipelineDescriptor<'_>) -> Result<GpuComputePipeline, ComputeError> {
+    pub fn create_compute_pipeline(
+        &self,
+        desc: GpuPipelineDescriptor<'_>,
+    ) -> Result<GpuComputePipeline, ComputeError> {
         if desc.shader_source.is_empty() {
             return Err(ComputeError::InternalError);
         }
-        Ok(GpuComputePipeline::new(desc.label, desc.entry_point, desc.workgroup_size))
+        Ok(GpuComputePipeline::new(
+            desc.label,
+            desc.entry_point,
+            desc.workgroup_size,
+        ))
     }
 
     /// Copies data from host RAM to GPU device buffer.
     #[cfg(feature = "std")]
-    pub fn write_buffer(&self, buffer: &GpuBuffer, offset: usize, data: &[u8]) -> Result<(), ComputeError> {
-        let mut buf = buffer.data.lock().map_err(|_| ComputeError::InternalError)?;
+    pub fn write_buffer(
+        &self,
+        buffer: &GpuBuffer,
+        offset: usize,
+        data: &[u8],
+    ) -> Result<(), ComputeError> {
+        let mut buf = buffer
+            .data
+            .lock()
+            .map_err(|_| ComputeError::InternalError)?;
         if offset + data.len() > buf.len() {
             return Err(ComputeError::InvalidDimensions);
         }
@@ -203,8 +224,16 @@ impl GpuDevice {
 
     /// Reads data from GPU device buffer back to host RAM.
     #[cfg(feature = "std")]
-    pub fn read_buffer(&self, buffer: &GpuBuffer, offset: usize, out: &mut [u8]) -> Result<(), ComputeError> {
-        let buf = buffer.data.lock().map_err(|_| ComputeError::InternalError)?;
+    pub fn read_buffer(
+        &self,
+        buffer: &GpuBuffer,
+        offset: usize,
+        out: &mut [u8],
+    ) -> Result<(), ComputeError> {
+        let buf = buffer
+            .data
+            .lock()
+            .map_err(|_| ComputeError::InternalError)?;
         if offset + out.len() > buf.len() {
             return Err(ComputeError::InvalidDimensions);
         }
@@ -260,7 +289,11 @@ impl GpuDevice {
 
         let wg_x = ((n as u32) + 15) / 16;
         let wg_y = ((m as u32) + 15) / 16;
-        self.dispatch(&pipeline, (wg_x.max(1), wg_y.max(1), 1), &[&buf_a, &buf_b, &buf_c])?;
+        self.dispatch(
+            &pipeline,
+            (wg_x.max(1), wg_y.max(1), 1),
+            &[&buf_a, &buf_b, &buf_c],
+        )?;
 
         if self.backend == GpuBackendKind::Mock {
             unsafe {
@@ -282,11 +315,13 @@ impl GpuDevice {
                     1,
                 );
             }
-            let c_bytes = unsafe { core::slice::from_raw_parts(c.as_ptr() as *const u8, m * n * 4) };
+            let c_bytes =
+                unsafe { core::slice::from_raw_parts(c.as_ptr() as *const u8, m * n * 4) };
             self.write_buffer(&buf_c, 0, c_bytes)?;
         }
 
-        let c_out_bytes = unsafe { core::slice::from_raw_parts_mut(c.as_mut_ptr() as *mut u8, m * n * 4) };
+        let c_out_bytes =
+            unsafe { core::slice::from_raw_parts_mut(c.as_mut_ptr() as *mut u8, m * n * 4) };
         self.read_buffer(&buf_c, 0, c_out_bytes)?;
         self.synchronize()?;
         Ok(())
@@ -334,7 +369,9 @@ impl ComputeDevice for GpuDevice {
         match self.backend {
             GpuBackendKind::WebGpu => DeviceType::Wgpu,
             GpuBackendKind::Vulkan => DeviceType::Vulkan,
-            GpuBackendKind::DirectX12 | GpuBackendKind::Metal | GpuBackendKind::Mock => DeviceType::Wgpu,
+            GpuBackendKind::DirectX12 | GpuBackendKind::Metal | GpuBackendKind::Mock => {
+                DeviceType::Wgpu
+            }
         }
     }
 
@@ -364,12 +401,14 @@ mod tests {
         dev.read_buffer(&buf, 0, &mut read_back).unwrap();
         assert_eq!(read_back, data);
 
-        let pipeline = dev.create_compute_pipeline(GpuPipelineDescriptor {
-            label: "test_kernel",
-            entry_point: "main",
-            workgroup_size: [64, 1, 1],
-            shader_source: "@compute @workgroup_size(64) fn main() {}",
-        }).unwrap();
+        let pipeline = dev
+            .create_compute_pipeline(GpuPipelineDescriptor {
+                label: "test_kernel",
+                entry_point: "main",
+                workgroup_size: [64, 1, 1],
+                shader_source: "@compute @workgroup_size(64) fn main() {}",
+            })
+            .unwrap();
 
         assert_eq!(pipeline.entry_point(), "main");
         dev.dispatch(&pipeline, (4, 1, 1), &[&buf]).unwrap();
@@ -383,7 +422,8 @@ mod tests {
         let b = [5.0f32, 6.0, 7.0, 8.0];
         let mut c = [0.0f32; 4];
 
-        dev.execute_gemm_f32(2, 2, 2, 1.0, &a, &b, 0.0, &mut c).unwrap();
+        dev.execute_gemm_f32(2, 2, 2, 1.0, &a, &b, 0.0, &mut c)
+            .unwrap();
         assert!((c[0] - 19.0).abs() < 1e-4);
         assert!((c[1] - 22.0).abs() < 1e-4);
         assert!((c[2] - 43.0).abs() < 1e-4);
@@ -392,7 +432,8 @@ mod tests {
         let x = [2.0f32, 2.0, 2.0, 2.0];
         let w = [1.0f32, 1.0, 1.0, 1.0];
         let mut norm_out = [0.0f32; 4];
-        dev.execute_rmsnorm_f32(&x, &w, 1e-5, &mut norm_out).unwrap();
+        dev.execute_rmsnorm_f32(&x, &w, 1e-5, &mut norm_out)
+            .unwrap();
         assert!((norm_out[0] - 1.0).abs() < 1e-3);
     }
 }

@@ -2,8 +2,8 @@
 //!
 //! Tracks live destination telemetry using cacheline-aware atomic counters.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use crate::config::DestinationConfig;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 /// Live operational state for an upstream destination.
 #[derive(Debug)]
@@ -55,7 +55,8 @@ impl Destination {
         }
 
         self.total_requests.fetch_add(1, Ordering::Relaxed);
-        self.total_latency_us.fetch_add(latency_us, Ordering::Relaxed);
+        self.total_latency_us
+            .fetch_add(latency_us, Ordering::Relaxed);
 
         if success {
             self.consecutive_failures.store(0, Ordering::Release);

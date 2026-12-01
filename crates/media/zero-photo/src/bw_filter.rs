@@ -65,8 +65,8 @@ pub fn apply_bw_filter_luma(y: u8, u: u8, v: u8, filter: BwFilter) -> u8 {
         BwFilter::None => y as i32,
         BwFilter::Yellow => (128 * r + 115 * g + 13 * b) >> 8,
         BwFilter::Orange => (174 * r + 72 * g + 10 * b) >> 8,
-        BwFilter::Red =>    (230 * r + 21 * g + 5 * b) >> 8,
-        BwFilter::Green =>  (38 * r + 192 * g + 26 * b) >> 8,
+        BwFilter::Red => (230 * r + 21 * g + 5 * b) >> 8,
+        BwFilter::Green => (38 * r + 192 * g + 26 * b) >> 8,
     };
 
     clamp_u8(y_filt)

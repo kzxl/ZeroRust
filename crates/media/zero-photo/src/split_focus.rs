@@ -14,12 +14,9 @@ pub const SPLIT_RETICLE_RADIUS: i32 = 56;
 /// Precomputed integer circle radius lookup table for R = 56: dx = sqrt(56^2 - dy^2).
 /// Eliminates all runtime square-root / floating-point calculations on ARMv5TE.
 pub static CIRCLE_DX_56: [u8; 57] = [
-    56, 55, 55, 55, 55, 55, 55, 55, 55, 55,
-    55, 54, 54, 54, 54, 53, 53, 53, 52, 52,
-    52, 51, 51, 50, 50, 49, 49, 48, 47, 47,
-    46, 45, 45, 44, 43, 42, 41, 40, 39, 38,
-    37, 36, 35, 33, 32, 31, 29, 27, 26, 24,
-    22, 19, 17, 14, 10, 6, 0,
+    56, 55, 55, 55, 55, 55, 55, 55, 55, 55, 55, 54, 54, 54, 54, 53, 53, 53, 52, 52, 52, 51, 51, 50,
+    50, 49, 49, 48, 47, 47, 46, 45, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 33, 32, 31, 29, 27,
+    26, 24, 22, 19, 17, 14, 10, 6, 0,
 ];
 
 /// State tracker for the digital rangefinder focus evaluator.

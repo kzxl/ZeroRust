@@ -5,8 +5,8 @@
 pub mod middleware;
 pub mod ratelimit;
 
-use middleware::{GatewayMiddleware, RequestContext};
 use crate::error::GatewayError;
+use middleware::{GatewayMiddleware, RequestContext};
 
 /// Ordered pipeline of middlewares.
 pub struct Pipeline {

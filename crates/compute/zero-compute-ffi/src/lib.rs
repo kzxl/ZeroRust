@@ -477,7 +477,12 @@ pub unsafe extern "C" fn zc_paged_attention_f32(
     block_table: *const i32,
     out: *mut f32,
 ) -> i32 {
-    if q.is_null() || k_cache.is_null() || v_cache.is_null() || block_table.is_null() || out.is_null() {
+    if q.is_null()
+        || k_cache.is_null()
+        || v_cache.is_null()
+        || block_table.is_null()
+        || out.is_null()
+    {
         return ZC_ERR_NULL_POINTER;
     }
 
@@ -739,11 +744,7 @@ pub unsafe extern "C" fn zc_cosine_similarity_f32(
 /// # Safety
 /// Pointer `x` must point to a valid mutable allocation of length `n`.
 #[no_mangle]
-pub unsafe extern "C" fn zc_l2_normalize_f32(
-    n: usize,
-    x: *mut f32,
-    out_norm: *mut f32,
-) -> i32 {
+pub unsafe extern "C" fn zc_l2_normalize_f32(n: usize, x: *mut f32, out_norm: *mut f32) -> i32 {
     if x.is_null() {
         return ZC_ERR_NULL_POINTER;
     }
@@ -926,5 +927,3 @@ pub unsafe extern "C" fn zc_jaccard_token_overlap_utf8(
         Err(_) => ZC_ERR_PANIC,
     }
 }
-
-

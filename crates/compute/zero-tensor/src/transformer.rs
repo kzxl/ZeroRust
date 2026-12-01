@@ -128,7 +128,13 @@ pub unsafe fn transformer_layer_f32(
     }
 
     // 5. Output Projection (Wo) + Residual Connection
-    matvec_f32(wo, attn_out.as_ptr(), proj_out.as_mut_ptr(), hidden_dim, q_dim);
+    matvec_f32(
+        wo,
+        attn_out.as_ptr(),
+        proj_out.as_mut_ptr(),
+        hidden_dim,
+        q_dim,
+    );
     for i in 0..hidden_dim {
         *x.add(i) += proj_out[i];
     }
@@ -137,8 +143,20 @@ pub unsafe fn transformer_layer_f32(
     rmsnorm_f32(hidden_dim, x, rms_ffn_w, x_norm.as_mut_ptr(), rms_eps);
 
     // 7. FFN Gate & Up Projections + SwiGLU
-    matvec_f32(w_gate, x_norm.as_ptr(), gate_buf.as_mut_ptr(), intermediate_dim, hidden_dim);
-    matvec_f32(w_up, x_norm.as_ptr(), up_buf.as_mut_ptr(), intermediate_dim, hidden_dim);
+    matvec_f32(
+        w_gate,
+        x_norm.as_ptr(),
+        gate_buf.as_mut_ptr(),
+        intermediate_dim,
+        hidden_dim,
+    );
+    matvec_f32(
+        w_up,
+        x_norm.as_ptr(),
+        up_buf.as_mut_ptr(),
+        intermediate_dim,
+        hidden_dim,
+    );
     swiglu_f32(
         intermediate_dim,
         gate_buf.as_ptr(),
@@ -147,7 +165,13 @@ pub unsafe fn transformer_layer_f32(
     );
 
     // 8. FFN Down Projection + Residual Connection
-    matvec_f32(w_down, swiglu_buf.as_ptr(), proj_out.as_mut_ptr(), hidden_dim, intermediate_dim);
+    matvec_f32(
+        w_down,
+        swiglu_buf.as_ptr(),
+        proj_out.as_mut_ptr(),
+        hidden_dim,
+        intermediate_dim,
+    );
     for i in 0..hidden_dim {
         *x.add(i) += proj_out[i];
     }
@@ -244,7 +268,13 @@ pub unsafe fn transformer_layer_q4_0(
     }
 
     // 5. Streaming Q4_0 Output Projection + Residual
-    gemv_q4_0(wo_q4, attn_out.as_ptr(), proj_out.as_mut_ptr(), hidden_dim, q_dim);
+    gemv_q4_0(
+        wo_q4,
+        attn_out.as_ptr(),
+        proj_out.as_mut_ptr(),
+        hidden_dim,
+        q_dim,
+    );
     for i in 0..hidden_dim {
         *x.add(i) += proj_out[i];
     }
@@ -253,8 +283,20 @@ pub unsafe fn transformer_layer_q4_0(
     rmsnorm_f32(hidden_dim, x, rms_ffn_w, x_norm.as_mut_ptr(), rms_eps);
 
     // 7. Streaming Q4_0 Gate & Up + SwiGLU
-    gemv_q4_0(w_gate_q4, x_norm.as_ptr(), gate_buf.as_mut_ptr(), intermediate_dim, hidden_dim);
-    gemv_q4_0(w_up_q4, x_norm.as_ptr(), up_buf.as_mut_ptr(), intermediate_dim, hidden_dim);
+    gemv_q4_0(
+        w_gate_q4,
+        x_norm.as_ptr(),
+        gate_buf.as_mut_ptr(),
+        intermediate_dim,
+        hidden_dim,
+    );
+    gemv_q4_0(
+        w_up_q4,
+        x_norm.as_ptr(),
+        up_buf.as_mut_ptr(),
+        intermediate_dim,
+        hidden_dim,
+    );
     swiglu_f32(
         intermediate_dim,
         gate_buf.as_ptr(),
@@ -263,7 +305,13 @@ pub unsafe fn transformer_layer_q4_0(
     );
 
     // 8. Streaming Q4_0 Down Projection + Residual
-    gemv_q4_0(w_down_q4, swiglu_buf.as_ptr(), proj_out.as_mut_ptr(), hidden_dim, intermediate_dim);
+    gemv_q4_0(
+        w_down_q4,
+        swiglu_buf.as_ptr(),
+        proj_out.as_mut_ptr(),
+        hidden_dim,
+        intermediate_dim,
+    );
     for i in 0..hidden_dim {
         *x.add(i) += proj_out[i];
     }

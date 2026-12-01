@@ -82,16 +82,28 @@ impl GatewayServer {
 
     /// Starts both the data-plane proxy listener and the control-plane admin listener.
     pub async fn run(&self) -> Result<(), GatewayError> {
-        let proxy_addr = format!("{}:{}", self.config.server.bind_address, self.config.server.port);
-        let admin_addr = format!("{}:{}", self.config.server.bind_address, self.config.server.admin_port);
+        let proxy_addr = format!(
+            "{}:{}",
+            self.config.server.bind_address, self.config.server.port
+        );
+        let admin_addr = format!(
+            "{}:{}",
+            self.config.server.bind_address, self.config.server.admin_port
+        );
 
-        let proxy_listener = TcpListener::bind(&proxy_addr).await.map_err(|e| GatewayError::IoFailure {
-            details: format!("Failed to bind proxy listener on {proxy_addr}: {e}"),
-        })?;
+        let proxy_listener =
+            TcpListener::bind(&proxy_addr)
+                .await
+                .map_err(|e| GatewayError::IoFailure {
+                    details: format!("Failed to bind proxy listener on {proxy_addr}: {e}"),
+                })?;
 
-        let admin_listener = TcpListener::bind(&admin_addr).await.map_err(|e| GatewayError::IoFailure {
-            details: format!("Failed to bind admin listener on {admin_addr}: {e}"),
-        })?;
+        let admin_listener =
+            TcpListener::bind(&admin_addr)
+                .await
+                .map_err(|e| GatewayError::IoFailure {
+                    details: format!("Failed to bind admin listener on {admin_addr}: {e}"),
+                })?;
 
         // Spawn Admin Control-Plane Server
         let admin_state = Arc::clone(&self.state);
@@ -137,8 +149,11 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
         let header_str = match std::str::from_utf8(header_bytes) {
             Ok(s) => s,
             Err(_) => {
-                let _ = send_simple_response(&mut stream, 400, "Bad Request: Malformed UTF-8").await;
-                state.metrics.record_request(400, start_time.elapsed().as_micros() as u64);
+                let _ =
+                    send_simple_response(&mut stream, 400, "Bad Request: Malformed UTF-8").await;
+                state
+                    .metrics
+                    .record_request(400, start_time.elapsed().as_micros() as u64);
                 break;
             }
         };
@@ -151,7 +166,9 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
         let parts: Vec<&str> = first_line.split_whitespace().collect();
         if parts.len() < 2 {
             let _ = send_simple_response(&mut stream, 400, "Bad Request").await;
-            state.metrics.record_request(400, start_time.elapsed().as_micros() as u64);
+            state
+                .metrics
+                .record_request(400, start_time.elapsed().as_micros() as u64);
             break;
         }
 
@@ -161,8 +178,15 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
 
         // Internal health probe shortcut
         if path == "/health" {
-            let _ = send_json_response(&mut stream, 200, r#"{"status":"healthy","engine":"zgate-rust"}"#).await;
-            state.metrics.record_request(200, start_time.elapsed().as_micros() as u64);
+            let _ = send_json_response(
+                &mut stream,
+                200,
+                r#"{"status":"healthy","engine":"zgate-rust"}"#,
+            )
+            .await;
+            state
+                .metrics
+                .record_request(200, start_time.elapsed().as_micros() as u64);
             if is_close_requested {
                 break;
             }
@@ -173,8 +197,11 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
         let route = match state.routes.match_route(path) {
             Some(r) => r,
             None => {
-                let _ = send_simple_response(&mut stream, 404, "404 Not Found: No route matched").await;
-                state.metrics.record_request(404, start_time.elapsed().as_micros() as u64);
+                let _ =
+                    send_simple_response(&mut stream, 404, "404 Not Found: No route matched").await;
+                state
+                    .metrics
+                    .record_request(404, start_time.elapsed().as_micros() as u64);
                 if is_close_requested {
                     break;
                 }
@@ -184,10 +211,14 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
 
         // 2. Token Bucket Rate Limiting
         if route.rate_limit_per_second > 0
-            && !state.rate_limiters.check_allowed(&route.route_id, route.rate_limit_per_second)
+            && !state
+                .rate_limiters
+                .check_allowed(&route.route_id, route.rate_limit_per_second)
         {
             let _ = send_simple_response(&mut stream, 429, "429 Too Many Requests").await;
-            state.metrics.record_request(429, start_time.elapsed().as_micros() as u64);
+            state
+                .metrics
+                .record_request(429, start_time.elapsed().as_micros() as u64);
             if is_close_requested {
                 break;
             }
@@ -208,8 +239,15 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
             match token {
                 Some(t) => {
                     if let Err(e) = state.auth.verify_token(t) {
-                        let _ = send_simple_response(&mut stream, 401, &format!("401 Unauthorized: {e}")).await;
-                        state.metrics.record_request(401, start_time.elapsed().as_micros() as u64);
+                        let _ = send_simple_response(
+                            &mut stream,
+                            401,
+                            &format!("401 Unauthorized: {e}"),
+                        )
+                        .await;
+                        state
+                            .metrics
+                            .record_request(401, start_time.elapsed().as_micros() as u64);
                         if is_close_requested {
                             break;
                         }
@@ -217,8 +255,12 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
                     }
                 }
                 None => {
-                    let _ = send_simple_response(&mut stream, 401, "401 Unauthorized: Missing Token").await;
-                    state.metrics.record_request(401, start_time.elapsed().as_micros() as u64);
+                    let _ =
+                        send_simple_response(&mut stream, 401, "401 Unauthorized: Missing Token")
+                            .await;
+                    state
+                        .metrics
+                        .record_request(401, start_time.elapsed().as_micros() as u64);
                     if is_close_requested {
                         break;
                     }
@@ -231,8 +273,12 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
         let cluster = match state.clusters.get(&route.cluster_id) {
             Some(c) => c,
             None => {
-                let _ = send_simple_response(&mut stream, 502, "502 Bad Gateway: Cluster not found").await;
-                state.metrics.record_request(502, start_time.elapsed().as_micros() as u64);
+                let _ =
+                    send_simple_response(&mut stream, 502, "502 Bad Gateway: Cluster not found")
+                        .await;
+                state
+                    .metrics
+                    .record_request(502, start_time.elapsed().as_micros() as u64);
                 if is_close_requested {
                     break;
                 }
@@ -243,8 +289,12 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
         let destination = match cluster.select_destination() {
             Some(d) => d,
             None => {
-                let _ = send_simple_response(&mut stream, 502, "502 Bad Gateway: No healthy upstream").await;
-                state.metrics.record_request(502, start_time.elapsed().as_micros() as u64);
+                let _ =
+                    send_simple_response(&mut stream, 502, "502 Bad Gateway: No healthy upstream")
+                        .await;
+                state
+                    .metrics
+                    .record_request(502, start_time.elapsed().as_micros() as u64);
                 if is_close_requested {
                     break;
                 }
@@ -254,20 +304,35 @@ async fn handle_client(mut stream: TcpStream, client_ip: String, state: Arc<Gate
 
         // 5. WebSocket Tunneling vs L7 HTTP Forwarding
         if is_websocket_upgrade(&header_lower) {
-            let raw_addr = destination.address.trim_start_matches("http://").trim_start_matches("https://");
+            let raw_addr = destination
+                .address
+                .trim_start_matches("http://")
+                .trim_start_matches("https://");
             if let Ok(upstream) = TcpStream::connect(raw_addr).await {
                 let _ = tunnel_bidirectional(stream, upstream).await;
-                state.metrics.record_request(101, start_time.elapsed().as_micros() as u64);
+                state
+                    .metrics
+                    .record_request(101, start_time.elapsed().as_micros() as u64);
             }
             break; // WebSocket takes over the socket entirely
         } else {
-            match state.proxy.forward(&mut stream, &destination, &route, header_bytes, &client_ip).await {
+            match state
+                .proxy
+                .forward(&mut stream, &destination, &route, header_bytes, &client_ip)
+                .await
+            {
                 Ok(status) => {
-                    state.metrics.record_request(status, start_time.elapsed().as_micros() as u64);
+                    state
+                        .metrics
+                        .record_request(status, start_time.elapsed().as_micros() as u64);
                 }
                 Err(_) => {
-                    let _ = send_simple_response(&mut stream, 502, "502 Bad Gateway: Upstream failure").await;
-                    state.metrics.record_request(502, start_time.elapsed().as_micros() as u64);
+                    let _ =
+                        send_simple_response(&mut stream, 502, "502 Bad Gateway: Upstream failure")
+                            .await;
+                    state
+                        .metrics
+                        .record_request(502, start_time.elapsed().as_micros() as u64);
                 }
             }
         }
@@ -330,7 +395,8 @@ async fn run_admin_server(listener: TcpListener, state: Arc<GatewayState>) {
                                 "avgLatencyMs": state.metrics.snapshot().latency_p50_ms,
                             },
                             "destinations": dest_list
-                        }).to_string();
+                        })
+                        .to_string();
                         let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len());
                         let _ = stream.write_all(resp.as_bytes()).await;
                     } else if path == "/admin/clusters" {
@@ -351,7 +417,8 @@ async fn run_admin_server(listener: TcpListener, state: Arc<GatewayState>) {
                         let json = serde_json::json!({
                             "cluster_id": "root",
                             "clusters": cluster_list
-                        }).to_string();
+                        })
+                        .to_string();
                         let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}", json.len());
                         let _ = stream.write_all(resp.as_bytes()).await;
                     } else {
@@ -404,13 +471,21 @@ async fn serve_static_or_spa(stream: &mut TcpStream, req_path: &str) {
     }
 }
 
-async fn send_simple_response(stream: &mut TcpStream, code: u16, msg: &str) -> Result<(), std::io::Error> {
+async fn send_simple_response(
+    stream: &mut TcpStream,
+    code: u16,
+    msg: &str,
+) -> Result<(), std::io::Error> {
     let body = format!("{msg}\r\n");
     let resp = format!("HTTP/1.1 {code} Status\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}", body.len());
     stream.write_all(resp.as_bytes()).await
 }
 
-async fn send_json_response(stream: &mut TcpStream, code: u16, json: &str) -> Result<(), std::io::Error> {
+async fn send_json_response(
+    stream: &mut TcpStream,
+    code: u16,
+    json: &str,
+) -> Result<(), std::io::Error> {
     let resp = format!("HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{json}", json.len());
     stream.write_all(resp.as_bytes()).await
 }

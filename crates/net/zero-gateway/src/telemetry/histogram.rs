@@ -6,16 +6,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const BUCKET_COUNT: usize = 10;
 const BUCKET_LIMITS_US: [u64; BUCKET_COUNT] = [
-    500,       // < 0.5 ms
-    1_000,     // < 1 ms
-    2_500,     // < 2.5 ms
-    5_000,     // < 5 ms
-    10_000,    // < 10 ms
-    25_000,    // < 25 ms
-    50_000,    // < 50 ms
-    100_000,   // < 100 ms
-    250_000,   // < 250 ms
-    u64::MAX,  // >= 250 ms
+    500,      // < 0.5 ms
+    1_000,    // < 1 ms
+    2_500,    // < 2.5 ms
+    5_000,    // < 5 ms
+    10_000,   // < 10 ms
+    25_000,   // < 25 ms
+    50_000,   // < 50 ms
+    100_000,  // < 100 ms
+    250_000,  // < 250 ms
+    u64::MAX, // >= 250 ms
 ];
 
 /// Lock-free latency histogram tracking request timing distributions.
@@ -35,9 +35,16 @@ impl LatencyHistogram {
     pub fn new() -> Self {
         Self {
             buckets: [
-                AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-                AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0),
-                AtomicU64::new(0), AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
+                AtomicU64::new(0),
             ],
             total_count: AtomicU64::new(0),
             sum_us: AtomicU64::new(0),

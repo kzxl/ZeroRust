@@ -655,7 +655,8 @@ pub unsafe extern "C" fn zg_ncc_match_u8(
         let inv_n = 1.0 / (n as f64);
 
         #[cfg(target_arch = "x86_64")]
-        let use_avx2 = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && tw >= 8;
+        let use_avx2 =
+            is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && tw >= 8;
 
         for y in 0..out_h {
             let y1_row = y * ii_w;
@@ -1152,19 +1153,13 @@ unsafe fn morphology3x3_row_avx2(
         if dilate {
             let mut m = 0u8;
             for &row in &[r0, r1, r2] {
-                m = m
-                    .max(*row.add(x - 1))
-                    .max(*row.add(x))
-                    .max(*row.add(x + 1));
+                m = m.max(*row.add(x - 1)).max(*row.add(x)).max(*row.add(x + 1));
             }
             *dst_row.add(x) = m;
         } else {
             let mut m = 255u8;
             for &row in &[r0, r1, r2] {
-                m = m
-                    .min(*row.add(x - 1))
-                    .min(*row.add(x))
-                    .min(*row.add(x + 1));
+                m = m.min(*row.add(x - 1)).min(*row.add(x)).min(*row.add(x + 1));
             }
             *dst_row.add(x) = m;
         }
@@ -1484,7 +1479,10 @@ mod tests {
         assert_eq!(rc, ZG_SUCCESS);
 
         let edge_count = dst.iter().filter(|&&v| v == 255).count();
-        assert!(edge_count > 20, "expected strong edges around rectangle, got {edge_count}");
+        assert!(
+            edge_count > 20,
+            "expected strong edges around rectangle, got {edge_count}"
+        );
         // Center of rectangle has 0 gradient
         assert_eq!(dst[16 * width + 16], 0);
     }
@@ -1529,7 +1527,10 @@ mod tests {
             )
         };
         assert_eq!(rc, ZG_SUCCESS);
-        assert!((out_score - 1.0).abs() < 1e-4, "expected score ~1.0, got {out_score}");
+        assert!(
+            (out_score - 1.0).abs() < 1e-4,
+            "expected score ~1.0, got {out_score}"
+        );
         assert!((out_x - 23.0).abs() <= 0.5, "expected x ~23.0, got {out_x}");
         assert!((out_y - 19.0).abs() <= 0.5, "expected y ~19.0, got {out_y}");
     }
@@ -1566,7 +1567,11 @@ mod tests {
         assert_eq!(rc, ZG_SUCCESS);
 
         // Center (10, 10) -> (5.25, 5.25) is strictly inside (> 128)
-        assert!(dst[10 * width + 10] > 180, "center should be inside: {}", dst[10 * width + 10]);
+        assert!(
+            dst[10 * width + 10] > 180,
+            "center should be inside: {}",
+            dst[10 * width + 10]
+        );
         // Corner (0, 0) -> (0.25, 0.25) is strictly outside (< 128)
         assert!(dst[0] < 60, "corner should be outside: {}", dst[0]);
     }
@@ -1588,11 +1593,27 @@ mod tests {
 
         unsafe {
             assert_eq!(
-                zg_morphology3x3_u8(src.as_ptr(), width, eroded.as_mut_ptr(), width, width, height, 0),
+                zg_morphology3x3_u8(
+                    src.as_ptr(),
+                    width,
+                    eroded.as_mut_ptr(),
+                    width,
+                    width,
+                    height,
+                    0
+                ),
                 ZG_SUCCESS
             );
             assert_eq!(
-                zg_morphology3x3_u8(src.as_ptr(), width, dilated.as_mut_ptr(), width, width, height, 1),
+                zg_morphology3x3_u8(
+                    src.as_ptr(),
+                    width,
+                    dilated.as_mut_ptr(),
+                    width,
+                    width,
+                    height,
+                    1
+                ),
                 ZG_SUCCESS
             );
         }

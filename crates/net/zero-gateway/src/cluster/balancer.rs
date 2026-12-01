@@ -46,14 +46,13 @@ impl LoadBalancer {
         }
 
         // Fast-path: Filter available healthy nodes
-        let available: Vec<&'a Arc<Destination>> = destinations
-            .iter()
-            .filter(|d| d.is_available())
-            .collect();
+        let available: Vec<&'a Arc<Destination>> =
+            destinations.iter().filter(|d| d.is_available()).collect();
 
         // If no healthy nodes are found, gracefully degrade to any active node
         let candidates = if available.is_empty() {
-            let active: Vec<&'a Arc<Destination>> = destinations.iter().filter(|d| d.is_active).collect();
+            let active: Vec<&'a Arc<Destination>> =
+                destinations.iter().filter(|d| d.is_active).collect();
             if active.is_empty() {
                 return None;
             }

@@ -5,10 +5,10 @@
 pub mod cache;
 pub mod jwt;
 
+use crate::error::GatewayError;
 use cache::TokenCache;
 use jwt::{validate_jwt, JwtClaims};
 use std::sync::Arc;
-use crate::error::GatewayError;
 
 /// Coordinator for verifying client authentication tokens.
 #[derive(Clone)]

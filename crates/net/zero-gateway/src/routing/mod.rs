@@ -5,11 +5,11 @@
 pub mod rule;
 pub mod trie;
 
+use crate::config::RouteConfig;
 use parking_lot::RwLock;
 use rule::RouteRule;
 use std::sync::Arc;
 use trie::RouteTrie;
-use crate::config::RouteConfig;
 
 /// Thread-safe Route Registry for atomic path lookups and runtime hot-reloads.
 #[derive(Clone)]

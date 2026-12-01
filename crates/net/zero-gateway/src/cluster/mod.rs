@@ -6,13 +6,13 @@ pub mod balancer;
 pub mod destination;
 pub mod health;
 
+use crate::config::ClusterConfig;
 use balancer::{LoadBalancer, LoadBalancingPolicy};
 use destination::Destination;
 use health::HealthProber;
 use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
-use crate::config::ClusterConfig;
 
 /// A configured cluster containing target destinations and a load balancer.
 pub struct Cluster {

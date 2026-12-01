@@ -11,7 +11,11 @@ fn panic(_info: &PanicInfo) -> ! {
 
 #[cfg(not(feature = "std"))]
 #[no_mangle]
-pub unsafe extern "C" fn memset(dest: *mut core::ffi::c_void, c: i32, n: usize) -> *mut core::ffi::c_void {
+pub unsafe extern "C" fn memset(
+    dest: *mut core::ffi::c_void,
+    c: i32,
+    n: usize,
+) -> *mut core::ffi::c_void {
     let d = dest as *mut u8;
     let mut i = 0;
     while i < n {
@@ -34,12 +38,14 @@ pub use fast_af::{
     rust_fast_af_eval_box, rust_fast_af_get_metrics, rust_fast_af_reset, rust_fast_af_step,
     FastAfController, FAST_AF_ACT_ABORT_LOW_CONTRAST, FAST_AF_ACT_ABORT_TIMEOUT,
     FAST_AF_ACT_LOCK_SUCCESS, FAST_AF_ACT_STEP_MOTOR, FAST_AF_ACT_WAIT_FRAME,
-    FAST_AF_PHASE_COARSE_CLIMB, FAST_AF_PHASE_DONE, FAST_AF_PHASE_FINE_RETURN,
-    FAST_AF_PHASE_IDLE, FAST_AF_PHASE_PROBE_INIT,
+    FAST_AF_PHASE_COARSE_CLIMB, FAST_AF_PHASE_DONE, FAST_AF_PHASE_FINE_RETURN, FAST_AF_PHASE_IDLE,
+    FAST_AF_PHASE_PROBE_INIT,
 };
 pub use film_sim::{zero_film_sim_process_yuv422, FilmProfile, FilmStock};
 pub use row_filter::{div_u32, rust_flt_get_crop_bounds, rust_flt_process_row};
-pub use split_focus::{rust_split_get_circle_dx, rust_split_update_state, SplitFocusState, SPLIT_RETICLE_RADIUS};
+pub use split_focus::{
+    rust_split_get_circle_dx, rust_split_update_state, SplitFocusState, SPLIT_RETICLE_RADIUS,
+};
 
 #[cfg(test)]
 mod tests {
@@ -88,7 +94,13 @@ mod tests {
     #[test]
     fn test_bw_filter() {
         // Neutral gray stays neutral across all filters
-        for f in [BwFilter::None, BwFilter::Yellow, BwFilter::Orange, BwFilter::Red, BwFilter::Green] {
+        for f in [
+            BwFilter::None,
+            BwFilter::Yellow,
+            BwFilter::Orange,
+            BwFilter::Red,
+            BwFilter::Green,
+        ] {
             assert_eq!(apply_bw_filter_luma(128, 128, 128, f), 128);
         }
 
@@ -98,13 +110,19 @@ mod tests {
         let y_yellow = apply_bw_filter_luma(y, u, v, BwFilter::Yellow);
         let y_red = apply_bw_filter_luma(y, u, v, BwFilter::Red);
         assert!(y_yellow <= y_none, "Yellow filter must darken blue sky");
-        assert!(y_red < y_yellow, "Red filter must darken blue sky more aggressively than yellow");
+        assert!(
+            y_red < y_yellow,
+            "Red filter must darken blue sky more aggressively than yellow"
+        );
 
         // Green foliage (low U, low V) should be brightened by Green filter
         let (yg, ug, vg) = (130u8, 100u8, 100u8);
         let yg_none = apply_bw_filter_luma(yg, ug, vg, BwFilter::None);
         let yg_green = apply_bw_filter_luma(yg, ug, vg, BwFilter::Green);
-        assert!(yg_green >= yg_none, "Green filter must brighten green foliage");
+        assert!(
+            yg_green >= yg_none,
+            "Green filter must brighten green foliage"
+        );
     }
 
     #[test]
@@ -173,7 +191,10 @@ mod tests {
 
         assert!(locked, "Fast-AF must achieve lock on focus peak");
         // Peak pos was 8; current pos should have returned to peak
-        assert_eq!(af.current_pos, 8, "Must park motor at peak focus position (+8)");
+        assert_eq!(
+            af.current_pos, 8,
+            "Must park motor at peak focus position (+8)"
+        );
         assert_eq!(af.peak_q, 10_000);
         assert_eq!(af.get_confidence(sim_q(af.current_pos)), 100);
     }
@@ -204,7 +225,10 @@ mod tests {
             assert_eq!(act, FAST_AF_ACT_STEP_MOTOR);
         }
 
-        assert!(locked, "Fast-AF must achieve lock when peak is in reverse direction");
+        assert!(
+            locked,
+            "Fast-AF must achieve lock when peak is in reverse direction"
+        );
         assert_eq!(af.current_pos, -6, "Must park at peak pos (-6)");
     }
 
@@ -232,7 +256,10 @@ mod tests {
         }
 
         assert!(locked, "Must lock onto peak at +6");
-        assert_eq!(af.current_pos, 6, "Must park accurately at +6 via fine-tune");
+        assert_eq!(
+            af.current_pos, 6,
+            "Must park accurately at +6 via fine-tune"
+        );
         assert_eq!(af.commanded_step, 0, "No pending motor step on lock");
     }
 
@@ -259,7 +286,10 @@ mod tests {
             }
         }
 
-        assert!(locked, "Must recover from wrong initial direction via inversion and lock");
+        assert!(
+            locked,
+            "Must recover from wrong initial direction via inversion and lock"
+        );
         assert_eq!(af.current_pos, -12, "Must park at true peak (-12)");
     }
 
@@ -293,9 +323,7 @@ mod tests {
         af.reset(2, 20); // Strict limit: 20 steps
 
         // Infinite upward ramp (no crest ever)
-        let sim_q = |pos: i32| -> u32 {
-            (1_000 + pos * 50) as u32
-        };
+        let sim_q = |pos: i32| -> u32 { (1_000 + pos * 50) as u32 };
 
         let mut aborted = false;
         for _ in 0..30 {
@@ -307,7 +335,10 @@ mod tests {
             }
         }
 
-        assert!(aborted, "Must abort with timeout when max_steps is exceeded");
+        assert!(
+            aborted,
+            "Must abort with timeout when max_steps is exceeded"
+        );
         assert!(af.total_motor_steps >= 20);
     }
 }

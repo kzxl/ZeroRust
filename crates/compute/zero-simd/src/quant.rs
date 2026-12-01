@@ -222,8 +222,14 @@ pub unsafe fn compute_q4_0_row_avx2(
         let low_nibbles = _mm256_and_si256(raw_256, low_mask);
         let high_nibbles = _mm256_and_si256(_mm256_srli_epi16(raw_256, 4), low_mask);
 
-        let low16 = _mm256_sub_epi16(_mm256_cvtepi8_epi16(_mm256_castsi256_si128(low_nibbles)), offset_8);
-        let high16 = _mm256_sub_epi16(_mm256_cvtepi8_epi16(_mm256_castsi256_si128(high_nibbles)), offset_8);
+        let low16 = _mm256_sub_epi16(
+            _mm256_cvtepi8_epi16(_mm256_castsi256_si128(low_nibbles)),
+            offset_8,
+        );
+        let high16 = _mm256_sub_epi16(
+            _mm256_cvtepi8_epi16(_mm256_castsi256_si128(high_nibbles)),
+            offset_8,
+        );
 
         let q0_i32 = _mm256_cvtepi16_epi32(_mm256_castsi256_si128(low16));
         let q1_i32 = _mm256_cvtepi16_epi32(_mm256_extractf128_si256(low16, 1));
@@ -377,7 +383,11 @@ pub fn fp8_e4m3_to_f32(byte: u8) -> f32 {
             f32::from_bits(sign << 31)
         } else {
             let val = (mant as f32) / 8.0f32 * (1.0f32 / 64.0f32);
-            if sign == 1 { -val } else { val }
+            if sign == 1 {
+                -val
+            } else {
+                val
+            }
         }
     } else if exp == 15 && mant == 7 {
         f32::NAN

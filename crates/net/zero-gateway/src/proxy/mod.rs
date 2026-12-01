@@ -59,7 +59,8 @@ impl ReverseProxy {
         let mut upstream = match self.pool.acquire(host_port).await {
             Some(s) => s,
             None => {
-                let conn_res = timeout(Duration::from_millis(3000), TcpStream::connect(host_port)).await;
+                let conn_res =
+                    timeout(Duration::from_millis(3000), TcpStream::connect(host_port)).await;
                 match conn_res {
                     Ok(Ok(stream)) => {
                         let _ = stream.set_nodelay(true);
@@ -139,7 +140,10 @@ impl ReverseProxy {
         forward_headers.push_str("Connection: keep-alive\r\n");
         forward_headers.push_str(&format!("X-Forwarded-For: {client_ip}\r\n"));
         forward_headers.push_str(&format!("X-Gateway-RouteId: {}\r\n", route.route_id));
-        forward_headers.push_str(&format!("X-Gateway-ClusterId: {}\r\n\r\n", route.cluster_id));
+        forward_headers.push_str(&format!(
+            "X-Gateway-ClusterId: {}\r\n\r\n",
+            route.cluster_id
+        ));
 
         // Send rewritten headers to upstream
         if let Err(e) = upstream.write_all(forward_headers.as_bytes()).await {

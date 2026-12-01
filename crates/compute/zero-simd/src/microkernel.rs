@@ -317,7 +317,8 @@ pub unsafe fn gemm_serial_range(
         for j in 0..n {
             let mut sum = 0.0f32;
             for p in 0..k {
-                sum += *p_a.offset(p as isize * csa) * *b.offset(p as isize * rsb + j as isize * csb);
+                sum +=
+                    *p_a.offset(p as isize * csa) * *b.offset(p as isize * rsb + j as isize * csb);
             }
             let ptr_c = p_c.offset(j as isize * csc);
             if beta == 0.0 {
@@ -715,4 +716,3 @@ unsafe fn binarize_u8_neon(n: usize, src: *const u8, dst: *mut u8, threshold: u8
         i += 1;
     }
 }
-

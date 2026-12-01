@@ -52,7 +52,9 @@ impl BufferPool {
     pub fn acquire(self: &Arc<Self>) -> BufferGuard {
         let buffer = {
             let mut guard = self.pool.lock();
-            guard.pop().unwrap_or_else(|| Box::new(AlignedBuffer::new()))
+            guard
+                .pop()
+                .unwrap_or_else(|| Box::new(AlignedBuffer::new()))
         };
 
         BufferGuard {

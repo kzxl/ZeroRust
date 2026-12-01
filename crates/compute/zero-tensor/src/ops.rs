@@ -1,19 +1,13 @@
 //! High-level tensor neural operators (RMSNorm, SiLU, SwiGLU).
 
-use zero_simd::{norm, fast_math};
+use zero_simd::{fast_math, norm};
 
 /// Evaluates Root Mean Square Normalization across a vector:
 /// dst[i] = (x[i] / sqrt(mean(x^2) + eps)) * weight[i]
 ///
 /// # Safety
 /// Pointers must point to valid allocations of length `n`.
-pub unsafe fn rmsnorm_f32(
-    n: usize,
-    x: *const f32,
-    weight: *const f32,
-    dst: *mut f32,
-    eps: f32,
-) {
+pub unsafe fn rmsnorm_f32(n: usize, x: *const f32, weight: *const f32, dst: *mut f32, eps: f32) {
     norm::rms_norm(n, x, weight, dst, eps);
 }
 
@@ -147,4 +141,3 @@ pub unsafe fn rope_f32(
         zero_simd::rope_f32(num_heads, seq_len, head_dim, pos_offset, theta_base, x);
     }
 }
-

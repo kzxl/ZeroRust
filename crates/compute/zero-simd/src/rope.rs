@@ -48,9 +48,13 @@ pub unsafe fn rope_f32(
                 } else {
                     let exp = (2 * i) as f32 / head_dim as f32;
                     #[cfg(feature = "std")]
-                    { 1.0f32 / theta_base.powf(exp) }
+                    {
+                        1.0f32 / theta_base.powf(exp)
+                    }
                     #[cfg(not(feature = "std"))]
-                    { 1.0f32 / crate::fast_math::fast_exp(exp * 9.21034f32) }
+                    {
+                        1.0f32 / crate::fast_math::fast_exp(exp * 9.21034f32)
+                    }
                 };
 
                 let angle = pos * freq;

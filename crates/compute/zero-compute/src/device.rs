@@ -35,7 +35,9 @@ impl CpuDevice {
         #[cfg(not(feature = "rayon"))]
         let threads = 1;
 
-        Self { num_threads: threads }
+        Self {
+            num_threads: threads,
+        }
     }
 
     pub fn num_threads(&self) -> usize {

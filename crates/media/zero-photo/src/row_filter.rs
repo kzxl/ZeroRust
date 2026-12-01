@@ -253,10 +253,18 @@ pub unsafe extern "C" fn rust_flt_get_crop_bounds(
     }
 
     // SAFETY: each pointer is checked for null; non-null pointers are valid per the contract above.
-    if !ymin.is_null() { *ymin = ym; }
-    if !ymax.is_null() { *ymax = y_max; }
-    if !xmin.is_null() { *xmin = xm; }
-    if !xmax.is_null() { *xmax = x_max; }
+    if !ymin.is_null() {
+        *ymin = ym;
+    }
+    if !ymax.is_null() {
+        *ymax = y_max;
+    }
+    if !xmin.is_null() {
+        *xmin = xm;
+    }
+    if !xmax.is_null() {
+        *xmax = x_max;
+    }
 }
 
 #[inline(always)]
@@ -365,7 +373,7 @@ pub unsafe extern "C" fn rust_flt_process_row(
     }
 
     let row_outside_v = (has_crop != 0) && (y < ymin || y >= ymax);
-    let row_border_v  = (has_crop != 0) && (y == ymin || y == ymax - 1);
+    let row_border_v = (has_crop != 0) && (y == ymin || y == ymax - 1);
 
     // Row-invariant ND parameters, hoisted out of the per-pixel loop.
     let gnd_s = gnd_shift.clamp(0, 7) as u32;
@@ -385,23 +393,23 @@ pub unsafe extern "C" fn rust_flt_process_row(
     for x in 0..dwords_visible {
         // SAFETY: 0 <= x < dwords_visible and row_src is valid for that many reads (contract).
         let p = *row_src.offset(x as isize);
-        let mut u  = (p & 0xFF) as u8;
+        let mut u = (p & 0xFF) as u8;
         let mut y0 = ((p >> 8) & 0xFF) as u8;
-        let mut v  = ((p >> 16) & 0xFF) as u8;
+        let mut v = ((p >> 16) & 0xFF) as u8;
         let mut y1 = ((p >> 24) & 0xFF) as u8;
 
         let px0 = x * 2;
         let px1 = px0 + 1;
 
         let is_outside = row_outside_v || ((has_crop != 0) && (px1 < xmin || px0 >= xmax));
-        let is_border  = row_border_v  || ((has_crop != 0) && (px0 == xmin || px1 == xmax - 1));
+        let is_border = row_border_v || ((has_crop != 0) && (px0 == xmin || px1 == xmax - 1));
 
         if is_outside {
             let res = apply_cine_mask(mask_style, is_border, y0, y1, u, v);
             y0 = res.0;
             y1 = res.1;
-            u  = res.2;
-            v  = res.3;
+            u = res.2;
+            v = res.3;
         } else {
             if gnd_active != 0 {
                 if gnd_full {
@@ -416,18 +424,36 @@ pub unsafe extern "C" fn rust_flt_process_row(
                 y1 >>= nd_s;
             } else {
                 if film_preset > 0 && film_preset <= 5 {
-                    let res = apply_film_stock(film_preset, bw_filter as u32, halation as u32, y0, y1, u, v);
+                    let res = apply_film_stock(
+                        film_preset,
+                        bw_filter as u32,
+                        halation as u32,
+                        y0,
+                        y1,
+                        u,
+                        v,
+                    );
                     y0 = res.0;
                     y1 = res.1;
-                    u  = res.2;
-                    v  = res.3;
+                    u = res.2;
+                    v = res.3;
                 }
                 if recipe_active != 0 {
-                    let rec = apply_recipe(y0, y1, u, v, rec_highlight, rec_shadow, rec_saturation, rec_wb_ab, rec_wb_gm);
+                    let rec = apply_recipe(
+                        y0,
+                        y1,
+                        u,
+                        v,
+                        rec_highlight,
+                        rec_shadow,
+                        rec_saturation,
+                        rec_wb_ab,
+                        rec_wb_gm,
+                    );
                     y0 = rec.0;
                     y1 = rec.1;
-                    u  = rec.2;
-                    v  = rec.3;
+                    u = rec.2;
+                    v = rec.3;
                 }
             }
         }
