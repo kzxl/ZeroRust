@@ -210,3 +210,17 @@ Implemented across:
 | **500 Controls Memoized (`controls_memo`)** | — | `2.875 ms` (`347.9 FPS`) | **`2.623 ms` (`381.2 FPS`, `P50 = 2.233 ms`)** | **`layout = 0.4980 ms` (`-29.8%` vs P3)** |
 | **10k Virtual Grid (`--profile`, 120f)** | `5.955 ms` (`167.9 FPS`) | `2.467 ms` (`405.4 FPS`) | **`2.518 ms` (`397.1 FPS`, `P50 = 2.219 ms`)** | **`layout = 0.5448 ms` (`-87.6%` vs Base)** |
 | **Unit Tests (`zero-ui* --all-targets`)** | `8/8` | `19/19` | **`22/22` passed** | Zero failures, zero warnings |
+
+---
+
+## 9. Post-P4 Evolution: Desktop Feature Parity (P5–P8), GPU/Text Sharpness & C1 Customization
+
+Subsequent commits extended ZeroUI from core throughput optimizations into a full-featured GPU desktop toolkit (`53/53` unit tests + release headless smoke tests passing with zero compiler warnings):
+
+- **P5a & P5b — Robustness & Native Pointer/Editing**: Atlas overflow reset/recovery, reusable image vertex buffers, zero-Taffy scroll (`scroll_x`/`scroll_y`), modal pointer/focus isolation, `CursorKind`, `disabled`, pointer capture, click-on-release semantics, `RightClick`/`DoubleClick`, keyboard activation, password masking, Undo/Redo, and draggable sliders/scrollbars.
+- **P6 — Layout & Visual Polish**: `DisplayMode::Grid`, `FlexWrapMode::Wrap`, SDF elevation shadows, per-side borders (`BORDER_TOP/RIGHT/BOTTOM/LEFT`), rounded container clipping (`clip_radius`), BGRA 2x2 mipmap downsampling, `TextAlign`/`TextOverflow::Ellipsis`, geometric `ZIcon` suite, GPU channel isolation (R/G/B/Alpha/Luma) + alpha checkerboard.
+- **P7 — Enterprise Controls & Motion**: Constrained column width truncation (`no_shrink` + `w_full`), `max_w`/`max_h`, `action_id` FNV-1a IDs, `Tween`/`Spring` animations, `clamp_overlay_pos`, DPI/system theme change events, `rfd` native file dialogs, `z_data_grid`, `z_tree_view`, `z_context_menu`, `z_splitter_v`/`h`, `z_toast`, `z_tooltip`, `z_error_state`.
+- **P8 — Portal, Frameless Chrome & TextArea**: Rounded clip propagation to images and text, root overlay `.portal()` escaping parent clip/scroll in both paint and hit-testing, `UiContext::request_redraw_after` (`ControlFlow::WaitUntil` + `AppEvent::Tick`), frameless window controls (`z_window_titlebar`, minimize/maximize/drag), `TextInputState` horizontal scroll, and multi-line `TextAreaState` / `z_textarea`.
+- **GPU & Text Sharpness Pass (`perf(zero-ui-render)`)**: Dedicated Nearest-sampled `glyph_pipeline` (`vs_glyph`/`fs_glyph`) with dual-polarity sRGB stem compensation (`gamma` 0.62–1.24), vertex-stage `to_output_rgb` conversion, pixel-edge quad snapping (`snap_quad_rect`), integer `font_px` hinting + `SubpixelBin::Zero` Y-binning, `2048x2048` glyph atlas, reusable `Buffer` + O(1) `ellipsis_cache`, in-place `GpuImage` texture reuse, and O(N + L) counting-sort layer batching.
+- **C1 — Deep Control Customization**: `Density` / geometry / focus tokens in `ZTheme` (`with_density`, `with_accent`, `with_radius`), `.bg_gradient()` linear gradients in WGSL, `.hover_border()` / `.active_border()` / `.focus_border()` / `.focus_ring()` / `.hover_color()` (inherited by passive children), plus customizable builders and slots (`ZButton`, `ZCard`, `z_text_input_styled`, `z_data_grid_row_cells`, `z_tree_view_custom`).
+- **Latest Verification (`zero-ui*`)**: `zero-ui-core` **26/26**, `zero-ui-render` **12/12**, `zero-ui` **15/15** (`53/53` total), plus headless release smoke tests (`control_gallery` 172 nodes, `zview_mini` 54 nodes).

@@ -8,8 +8,8 @@ Sovereign pure-Rust desktop UI framework built inside `ZeroRust` (`winit` + `wgp
 
 | Crate | Responsibility |
 | --- | --- |
-| [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox & Grid layout, Living Slate design tokens (`ZTheme`), `Tween`/`Spring` animations, compile-time `action_id`, overlay `.portal()`, viewport culling, reverse paint-order hit-testing |
-| [`zero-ui-render`](../zero-ui-render) | Layered instanced `wgpu` SDF rounded-rect (pixel-edge snapped, elevation shadows, per-side borders, rounded clip) + image pipeline (mipmaps, in-place handle reuse, channel isolation, checkerboard) + dedicated Nearest-sampled crisp glyph pipeline (dual-polarity sRGB stem compensation), cached `cosmic-text` measurement/align/O(1) ellipsis + 2048x2048 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
+| [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox & Grid layout, Living Slate design tokens (`ZTheme`, `Density`), state styles & linear gradients, `Tween`/`Spring` animations, compile-time `action_id`, overlay `.portal()`, viewport culling, reverse paint-order hit-testing |
+| [`zero-ui-render`](../zero-ui-render) | Layered instanced `wgpu` SDF rounded-rect (pixel-edge snapped, linear gradients, elevation shadows, per-side borders, rounded clip) + image pipeline (mipmaps, in-place handle reuse, channel isolation, checkerboard) + dedicated Nearest-sampled crisp glyph pipeline (dual-polarity sRGB stem compensation), cached `cosmic-text` measurement/align/O(1) ellipsis + 2048x2048 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
 | [`zero-ui`](.) | Window & event loop runner (`run`, `run_with_options`, frameless chrome, `request_redraw_after`), pointer capture, AccessKit UIA, IME & clipboard, modular enterprise widget suite (`widgets/`), headless smoke-test driver (`run_headless_smoke_test`) |
 
 ---
@@ -23,6 +23,20 @@ Exported at crate root (`use zero_ui::*;`):
 - **Navigation, Overlays & Splitters** ([`widgets/navigation.rs`](src/widgets/navigation.rs), [`widgets/custom.rs`](src/widgets/custom.rs)): `ZCard` (`CardStyle` with header action & footer slots), `z_window_titlebar`, `z_card`, `z_tabs`, `z_sidebar_item`, `z_breadcrumb`, `z_scroll_view`, `z_scroll_view_interactive`, `z_modal`, `z_context_menu`, `z_splitter_v`, `z_splitter_h`, `z_divider_h`, `z_divider_v`
 - **Data Visualization, Grid & Tree** ([`widgets/data.rs`](src/widgets/data.rs)): `z_data_grid`, `z_data_grid_row`, `z_data_grid_row_cells`, `z_virtual_table`, `z_table_row`, `z_tree_view`, `z_tree_view_custom`, `z_kpi_card`, `z_progress_bar`, `z_list_item`, `z_histogram_bars`
 - **Feedback & 4-State Matrix** ([`widgets/feedback.rs`](src/widgets/feedback.rs)): `z_badge`, `z_status_pill`, `z_alert`, `z_toast`, `z_tooltip`, `z_empty_state`, `z_error_state`, `z_skeleton_rows`, `StatusTone`
+
+---
+
+## Deep Customization & Theming
+
+ZeroUI supports three customization layers without writing custom shaders:
+
+1. **Theme & Density Tokens (`ZTheme`, `Density`)**: Adjust spacing and heights globally via `ZTheme::obsidian_dark().with_density(Density::Compact | Standard | Comfortable).with_accent(color).with_radius(sm, md, lg)`, or customize semantic palette colors per subtree.
+2. **Element State Styles & GPU Gradients**: Chain `.bg_gradient(start, end, angle_deg)`, `.hover_bg(...)`, `.active_bg(...)`, `.hover_border(...)`, `.active_border(...)`, `.focus_border(...)`, `.focus_ring(...)`, `.hover_color(...)` (inherited by passive child `text(...)`), `.active_color(...)`, and `.apply(|el| ...)` on any element.
+3. **Configurable Builders & Custom Slots**:
+   - [`ZButton`](src/widgets/custom.rs) (`ButtonStyle`): full control over height, padding, font size, borders, gradient fill, text hover/active colors, `icon_left`/`icon_right`, and `leading`/`trailing` custom slots.
+   - [`ZCard`](src/widgets/custom.rs) (`CardStyle`): custom elevation, gradient fill, `header_action`, and `footer` slots.
+   - [`z_text_input_styled`](src/widgets/text_input.rs) (`InputStyle`): `leading`/`trailing` slots (e.g., search icons, badges, clear buttons) and full focus/caret/selection styling.
+   - [`z_data_grid_row_cells`](src/widgets/data.rs) & [`z_tree_view_custom`](src/widgets/data.rs): custom per-cell and per-node widget renderers inside virtualized grids and indented trees.
 
 ---
 

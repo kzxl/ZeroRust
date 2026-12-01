@@ -2,7 +2,7 @@
 
 > **Sovereign Multi-Domain Rust Foundation for [ZeroUniverse](https://github.com/kzxl/ZeroPlatform): Hard Real-Time Industrial & Robotics Control, Edge Networking, SIMD/AI Compute, Multi-Format Imaging, and ZeroUI GPU Desktop Framework.**
 
-[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2035%20Crates-0284c7.svg)](Cargo.toml)
+[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2036%20Crates-0284c7.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![no_std](https://img.shields.io/badge/no__std-compatible-success.svg)](crates/industrial/zero-core)
 
@@ -20,10 +20,10 @@
                                               │ zero-ipc / C-ABI FFI / path deps
                                               ▼
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 ZeroRust (5 Domains · 35 Crates)                         │
+│                                 ZeroRust (5 Domains · 36 Crates)                         │
 ├───────────────────────────┬───────────────────────────┬──────────────────────────────────┤
-│   crates/industrial (12)  │      crates/net (10)      │       crates/compute (5)         │
-│ • zero-core (#![no_std])  │ • zero-gateway (L7 proxy) │ • zero-simd (AVX2/NEON kernels)  │
+│   crates/industrial (13)  │      crates/net (10)      │       crates/compute (5)         │
+│ • zero-core / concurrency │ • zero-gateway (L7 proxy) │ • zero-simd (AVX2/NEON kernels)  │
 │ • zero-bus / ethercat     │ • zero-sys / caddy / vfs  │ • zero-compute / compute-ffi     │
 │ • zero-motion / dynamics  │ • zero-fastcgi            │ • zero-tensor (GEMM/FlashAttn)   │
 │ • zero-plc / hal / dsp    │ • zero-capture / codec    │ • zero-tinyai (Int8 Edge AI)     │
@@ -31,23 +31,24 @@
 │ • zero-d4 (Canon DryOS)   │ • zero-zconn (Remote HMI) │                                  │
 ├───────────────────────────┴───────────────────────────┴──────────────────────────────────┤
 │            crates/media (5)            │                crates/ui (3)                    │
-│ • zero-image (36+ formats + RAW/EXIF)  │ • zero-ui-core (taffy Flexbox + arena tree)     │
-│ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (wgpu SDF + cosmic-text cache) │
-│ • zero-photo / graphics-ffi / vision   │ • zero-ui (25+ controls + 10k virtual datagrid) │
+│ • zero-image (36+ formats + RAW/EXIF)  │ • zero-ui-core (taffy + ZTheme + state styles)  │
+│ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (3-pipeline wgpu + glyph cache)│
+│ • zero-photo / graphics-ffi / vision   │ • zero-ui (40+ controls + ZButton/ZCard + Grid) │
 └────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
-> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **33 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
+> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **34 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
 
 ---
 
-## 📦 Crates Overview (35 Crates)
+## 📦 Crates Overview (36 Crates)
 
-### 1. Industrial, Robotics & Embedded Control (`crates/industrial/` — 12 crates)
+### 1. Industrial, Robotics & Embedded Control (`crates/industrial/` — 13 crates)
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
 | **[`zero-core`](crates/industrial/zero-core)** | `#![no_std]` lock-free queues, cacheline-aligned SPSC ring buffer, zero-alloc byte slices, fixed-point math | Bare-metal MCUs (STM32, ESP32), RT Linux, Windows |
+| **[`zero-concurrency`](crates/industrial/zero-concurrency)** | Lock-free concurrent primitives, atomics, bounded channels, and coordination utilities | Embedded RT & multi-threaded services |
 | **[`zero-bus`](crates/industrial/zero-bus)** | CAN 2.0/FD, CANopen CiA 301 master/slave, CiA 402 drive state machine (PPM, PVM, CSP) | Embedded Controllers, Industrial Gateways, RTOS |
 | **[`zero-ethercat`](crates/industrial/zero-ethercat)** | EtherCAT Master: Framing (0x88A4), ESM state machine, CoE mailbox, Distributed Clocks (DC) | Multi-axis servo drives, EtherCAT terminals |
 | **[`zero-motion`](crates/industrial/zero-motion)** | 6-Axis / SCARA / Cartesian kinematics, IK solvers, 7-phase jerk-limited S-curve motion profile | Robotic arms, CNC machines, gantry stages |
@@ -99,9 +100,9 @@
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
-| **[`zero-ui-core`](crates/ui/zero-ui-core)** | Headless retained-arena `UiTree`, `taffy` Flexbox layout, Living Slate tokens (`ZTheme`), viewport culling, hit-testing | Desktop UI layout & headless CI tests |
-| **[`zero-ui-render`](crates/ui/zero-ui-render)** | `wgpu` 2-pass SDF rounded-rect renderer, cached `cosmic-text` shaper & glyph atlas, direct BGRA upload | Cross-platform GPU rendering |
-| **[`zero-ui`](crates/ui/zero-ui)** | Declarative Flutter-style parent–child builder, modular `widgets/` (25+ controls, 10k virtual grid), partial-style views | Native GPU desktop apps (`zview_mini`, galleries) |
+| **[`zero-ui-core`](crates/ui/zero-ui-core)** | Retained flat-arena `UiTree`, `taffy` Flexbox/Grid/Wrap layout, Living Slate `ZTheme` (`Density`, geometry/focus tokens), state styles (`hover_border`, `focus_ring`, `.bg_gradient()`), `Tween`/`Spring`, `action_id`, `.portal()`, zero-Taffy scroll, viewport culling, reverse paint-order hit-testing | Desktop UI layout & headless CI tests |
+| **[`zero-ui-render`](crates/ui/zero-ui-render)** | 3-pipeline instanced `wgpu` renderer (pixel-edge snapped SDF rounded-rect with linear gradients/shadows/per-side borders/rounded clip + mipmapped image pipeline with in-place handle reuse/channel isolation/checkerboard + dedicated Nearest-sampled crisp glyph pipeline with dual-polarity sRGB stem compensation), cached `cosmic-text` shaper with O(1) ellipsis cache & `2048x2048` R8Unorm atlas, O(N) layer batching | Cross-platform GPU rendering |
+| **[`zero-ui`](crates/ui/zero-ui)** | Declarative builder, deep customization (`ZButton`, `ZCard`, `InputStyle`, `z_data_grid_row_cells`, `z_tree_view_custom`), frameless chrome (`z_window_titlebar`, `request_redraw_after`), `TextInputState` & multi-line `TextAreaState`, 40+ controls, AccessKit UIA, 10k virtual DataGrid, `rfd` dialogs, partial-style views | Native GPU desktop apps (`zview_mini`, galleries) |
 
 ---
 
@@ -222,7 +223,7 @@ if is_supported_extension("png") {
 
 ### 7. Sovereign GPU Desktop UI with Partial-Style Views (`zero-ui`)
 
-`ZeroUI` uses a declarative Flutter-style parent–child builder backed by a flat retained arena (`taffy`), cached `cosmic-text` shaping, and 2-call instanced `wgpu` SDF rendering. Large screens split cleanly across files using standard Rust multiple `impl` blocks:
+`ZeroUI` uses a declarative Flutter-style parent–child builder backed by a flat retained arena (`taffy`), cached `cosmic-text` shaping, and 3-pipeline instanced `wgpu` SDF/image/glyph rendering. Large screens split cleanly across files using standard Rust multiple `impl` blocks:
 
 ```rust
 use zero_ui::{
