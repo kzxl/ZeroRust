@@ -245,7 +245,7 @@ impl GpuRenderer {
                 ],
                 mode: img.transform_flags & !1u32,
                 tex_size: img.tex_size,
-                _pad: 0,
+                clip_radius: img.clip_radius * scale,
             });
             self.image_meta.push((img.handle, layer_z));
         }

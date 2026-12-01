@@ -184,7 +184,8 @@ pub fn create_pipelines_with_cache(
                     2 => Float32x4,
                     3 => Float32x4,
                     4 => Uint32,
-                    5 => Uint32x2
+                    5 => Uint32x2,
+                    6 => Float32
                 ],
             }],
         },

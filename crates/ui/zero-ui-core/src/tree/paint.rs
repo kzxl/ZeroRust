@@ -113,7 +113,7 @@ impl UiTree {
     pub fn hit_test_detail(&self, x: f32, y: f32) -> Option<HitResult> {
         let root = self.root_idx?;
         let mut best: Option<(i16, HitResult)> = None;
-        self.hit_test_node(root, x, y, 0, false, &mut best);
+        self.hit_test_node(root, x, y, 0, false, false, &mut best);
         best.map(|(_, res)| res)
     }
 
@@ -130,24 +130,37 @@ impl UiTree {
         y: f32,
         parent_z: i16,
         parent_disabled: bool,
+        clipped_out: bool,
         best: &mut Option<(i16, HitResult)>,
     ) {
         let Some(node) = self.nodes[idx].as_ref() else {
             return;
         };
         let rect = self.rects[idx];
-        if node.style.overflow == Overflow::Hidden && !rect.contains(x, y) {
+        let eff_clipped = if node.portal {
+            false
+        } else {
+            clipped_out || (node.style.overflow == Overflow::Hidden && !rect.contains(x, y))
+        };
+        if eff_clipped && !node.has_portal {
             return;
         }
 
         let eff_disabled = parent_disabled || node.disabled;
-        let effective_z = compute_effective_z(node, parent_z);
+        let mut effective_z = compute_effective_z(node, parent_z);
+        if node.portal {
+            effective_z = effective_z.max(50);
+        }
         let child_z = child_layer_z(node, effective_z);
         for &c_idx in node.children.iter().rev() {
-            self.hit_test_node(c_idx, x, y, child_z, eff_disabled, best);
+            if eff_clipped && !self.nodes[c_idx].as_ref().is_some_and(|c| c.has_portal) {
+                continue;
+            }
+            self.hit_test_node(c_idx, x, y, child_z, eff_disabled, eff_clipped, best);
         }
 
-        if rect.contains(x, y)
+        if !eff_clipped
+            && rect.contains(x, y)
             && (node.on_click.is_some()
                 || node.on_drag.is_some()
                 || node.stop_pointer
@@ -239,6 +252,7 @@ impl UiTree {
             self.collect_node(
                 root,
                 viewport,
+                viewport,
                 0.0,
                 0,
                 false,
@@ -257,6 +271,7 @@ impl UiTree {
     fn collect_node(
         &self,
         idx: usize,
+        viewport: Rect,
         clip: Rect,
         clip_radius: f32,
         parent_z: i16,
@@ -274,12 +289,6 @@ impl UiTree {
         };
         let rect = self.rects[idx];
 
-        // Viewport culling: skip entire invisible subtrees
-        if rect.w <= 0.0 || rect.h <= 0.0 || !rect.intersects(&clip) {
-            out.culled_count += 1;
-            return;
-        }
-
         let eff_disabled = parent_disabled || node.disabled;
         let eff_opacity = (parent_opacity
             * node.style.opacity
@@ -289,12 +298,46 @@ impl UiTree {
             return;
         }
 
-        let effective_z = compute_effective_z(node, parent_z);
-        let (next_clip, next_clip_radius) = if node.style.overflow == Overflow::Hidden {
-            (rect.intersect(&clip), node.style.corner_radius)
+        let (active_clip, active_clip_radius, effective_z) = if node.portal {
+            (viewport, 0.0, compute_effective_z(node, parent_z).max(50))
         } else {
-            (clip, clip_radius)
+            (clip, clip_radius, compute_effective_z(node, parent_z))
         };
+        let (next_clip, next_clip_radius) = if node.style.overflow == Overflow::Hidden {
+            (rect.intersect(&active_clip), node.style.corner_radius)
+        } else {
+            (active_clip, active_clip_radius)
+        };
+        let child_z = child_layer_z(node, effective_z);
+
+        // Viewport culling: skip invisible subtrees unless an ancestor holds a portal overlay.
+        let visible = rect.w > 0.0 && rect.h > 0.0 && rect.intersects(&active_clip);
+        if !visible {
+            if !node.has_portal {
+                out.culled_count += 1;
+                return;
+            }
+            for &c_idx in &node.children {
+                if self.nodes[c_idx].as_ref().is_some_and(|c| c.has_portal) {
+                    self.collect_node(
+                        c_idx,
+                        viewport,
+                        next_clip,
+                        next_clip_radius,
+                        child_z,
+                        eff_disabled,
+                        eff_opacity,
+                        hovered_action,
+                        pressed_action,
+                        focused_action,
+                        focus_ring_color,
+                        inspector_enabled,
+                        out,
+                    );
+                }
+            }
+            return;
+        }
 
         let is_pressed = !eff_disabled
             && (matches!((node.on_click, pressed_action), (Some(a), Some(b)) if a == b)
@@ -337,8 +380,8 @@ impl UiTree {
                         border_width: 0.0,
                         border_sides: 0,
                         shadow_blur: node.style.shadow_blur,
-                        clip_rect: clip,
-                        clip_radius,
+                        clip_rect: active_clip,
+                        clip_radius: active_clip_radius,
                     },
                     effective_z,
                 );
@@ -359,8 +402,8 @@ impl UiTree {
                     border_width: node.style.border_width,
                     border_sides: node.style.border_sides,
                     shadow_blur: 0.0,
-                    clip_rect: clip,
-                    clip_radius,
+                    clip_rect: active_clip,
+                    clip_radius: active_clip_radius,
                 },
                 effective_z,
             );
@@ -379,7 +422,8 @@ impl UiTree {
                         node.style.mono,
                         node.style.text_align,
                         node.style.text_overflow,
-                        clip,
+                        active_clip,
+                        active_clip_radius,
                         effective_z,
                     );
                 }
@@ -397,13 +441,19 @@ impl UiTree {
                 if target_rect.intersects(&next_clip) {
                     let mut tint = Color::rgb_u8(255, 255, 255);
                     tint.a *= eff_opacity;
+                    let (img_clip, img_clip_radius) = if node.style.corner_radius > 0.0 {
+                        (target_rect.intersect(&next_clip), node.style.corner_radius)
+                    } else {
+                        (next_clip, next_clip_radius)
+                    };
                     out.push_image(
                         ImageCmd {
                             rect: target_rect,
                             handle: *handle,
                             tint,
                             uv_rect: [0.0, 0.0, 1.0, 1.0],
-                            clip_rect: next_clip,
+                            clip_rect: img_clip,
+                            clip_radius: img_clip_radius,
                             transform_flags: transform.to_shader_flags(),
                             tex_size: [img_size.0, img_size.1],
                         },
@@ -425,8 +475,8 @@ impl UiTree {
                     border_width: 2.0,
                     border_sides: BORDER_ALL,
                     shadow_blur: 0.0,
-                    clip_rect: clip,
-                    clip_radius,
+                    clip_rect: active_clip,
+                    clip_radius: active_clip_radius,
                 },
                 effective_z,
             );
@@ -441,15 +491,15 @@ impl UiTree {
                 border_width: 1.0,
                 border_sides: BORDER_ALL,
                 shadow_blur: 0.0,
-                clip_rect: clip,
+                clip_rect: active_clip,
                 clip_radius: 0.0,
             });
         }
 
-        let child_z = child_layer_z(node, effective_z);
         for &c_idx in &node.children {
             self.collect_node(
                 c_idx,
+                viewport,
                 next_clip,
                 next_clip_radius,
                 child_z,

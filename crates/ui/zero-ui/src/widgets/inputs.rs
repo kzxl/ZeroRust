@@ -339,6 +339,7 @@ pub fn z_select(
             .bg(theme.bg_card)
             .border(1.0, theme.border_default)
             .elevation_overlay(theme.is_dark)
+            .portal()
             .z_index(40);
 
         for (opt, action) in options {

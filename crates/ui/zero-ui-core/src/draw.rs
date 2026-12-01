@@ -73,6 +73,7 @@ pub struct TextCmd {
     pub text_align: TextAlign,
     pub text_overflow: TextOverflow,
     pub clip_rect: Rect,
+    pub clip_radius: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -82,6 +83,7 @@ pub struct ImageCmd {
     pub tint: Color,
     pub uv_rect: [f32; 4],
     pub clip_rect: Rect,
+    pub clip_radius: f32,
     pub transform_flags: u32,
     pub tex_size: [u32; 2],
 }
@@ -152,6 +154,7 @@ impl DrawList {
             TextAlign::Left,
             TextOverflow::Clip,
             clip_rect,
+            0.0,
             z,
         );
     }
@@ -169,6 +172,7 @@ impl DrawList {
         text_align: TextAlign,
         text_overflow: TextOverflow,
         clip_rect: Rect,
+        clip_radius: f32,
         z: i16,
     ) {
         if z != 0 {
@@ -186,6 +190,7 @@ impl DrawList {
             text_align,
             text_overflow,
             clip_rect,
+            clip_radius,
         });
         self.text_layers.push(z);
     }

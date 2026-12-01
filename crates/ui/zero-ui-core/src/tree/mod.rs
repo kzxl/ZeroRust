@@ -65,6 +65,8 @@ pub(super) struct ArenaNode {
     pub(super) stop_pointer: bool,
     pub(super) focus_trap: bool,
     pub(super) disabled: bool,
+    pub(super) portal: bool,
+    pub(super) has_portal: bool,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
@@ -248,6 +250,7 @@ impl UiTree {
 
         let has_children = !el.children.is_empty();
         let memo_key = el.memo_key;
+        let is_portal = el.portal;
         self.nodes[idx] = Some(ArenaNode {
             style: el.style,
             kind: el.kind,
@@ -261,6 +264,8 @@ impl UiTree {
             stop_pointer: el.stop_pointer,
             focus_trap: el.focus_trap,
             disabled: el.disabled,
+            portal: is_portal,
+            has_portal: is_portal,
         });
         self.live_count += 1;
         stats.created_nodes += 1;
@@ -269,14 +274,19 @@ impl UiTree {
         if has_children {
             let mut child_taffy_ids = Vec::with_capacity(el.children.len());
             let mut child_indices = Vec::with_capacity(el.children.len());
+            let mut any_child_portal = false;
             for child in el.children {
                 let c_idx = self.insert_element(child, measurer, stats);
-                let c_taffy = self.nodes[c_idx].as_ref().unwrap().taffy_id;
+                let c_node = self.nodes[c_idx].as_ref().unwrap();
+                let c_taffy = c_node.taffy_id;
+                any_child_portal |= c_node.has_portal;
                 child_taffy_ids.push(c_taffy);
                 child_indices.push(c_idx);
             }
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
-            self.nodes[idx].as_mut().unwrap().children = child_indices;
+            let node_mut = self.nodes[idx].as_mut().unwrap();
+            node_mut.children = child_indices;
+            node_mut.has_portal = is_portal || any_child_portal;
         }
 
         idx
@@ -340,6 +350,7 @@ impl UiTree {
             node.stop_pointer = el.stop_pointer;
             node.focus_trap = el.focus_trap;
             node.disabled = el.disabled;
+            node.portal = el.portal;
 
             match (&mut node.kind, el.kind) {
                 (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {
@@ -470,6 +481,16 @@ impl UiTree {
             let _ = self.taffy.set_children(taffy_id, &child_taffy_ids);
             inner_dirty = true;
             stats.layout_dirty_nodes += 1;
+        }
+
+        let any_child_portal = self.nodes[idx]
+            .as_ref()
+            .unwrap()
+            .children
+            .iter()
+            .any(|&c_idx| self.nodes[c_idx].as_ref().is_some_and(|c| c.has_portal));
+        if let Some(node_mut) = self.nodes[idx].as_mut() {
+            node_mut.has_portal = node_mut.portal || any_child_portal;
         }
 
         if !self_dirty && inner_dirty {

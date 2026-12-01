@@ -523,6 +523,7 @@ fn main() {
             width: 1280,
             height: 800,
             vsync: false,
+            ..Default::default()
         },
         app,
     ) {

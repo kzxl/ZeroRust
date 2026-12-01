@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorIcon, Window, WindowId};
 use zero_ui_core::{ActionId, CursorKind, DrawList, Rect, UiTree, ZTheme};
@@ -42,6 +42,8 @@ struct RunnerState<A: ZApplication> {
     init_width: u32,
     init_height: u32,
     vsync: bool,
+    decorations: bool,
+    resizable: bool,
     app: A,
     ctx: UiContext,
     window: Option<Arc<Window>>,
@@ -67,6 +69,7 @@ struct RunnerState<A: ZApplication> {
     dragging: bool,
     last_drag_pos: (f32, f32),
     last_frame_at: Instant,
+    last_tick_at: Instant,
     frame_index: u64,
     layout_dirty: bool,
 }
@@ -155,6 +158,21 @@ impl<A: ZApplication> RunnerState<A> {
             };
             win.set_fullscreen(mode);
         }
+        if self.ctx.pending_minimized {
+            self.ctx.pending_minimized = false;
+            if let Some(ref win) = self.window {
+                win.set_minimized(true);
+            }
+        }
+        if let (Some(win), Some(max)) = (&self.window, self.ctx.pending_maximized.take()) {
+            win.set_maximized(max);
+        }
+        if self.ctx.pending_drag_window {
+            self.ctx.pending_drag_window = false;
+            if let Some(ref win) = self.window {
+                let _ = win.drag_window();
+            }
+        }
     }
 
     fn request_redraw(&self) {
@@ -173,6 +191,8 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
         let attrs = Window::default_attributes()
             .with_title(&self.title)
             .with_visible(false)
+            .with_decorations(self.decorations)
+            .with_resizable(self.resizable)
             .with_inner_size(winit::dpi::LogicalSize::new(
                 self.init_width,
                 self.init_height,
@@ -715,6 +735,37 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
             _ => {}
         }
     }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.ctx.should_exit {
+            return;
+        }
+        if self.ctx.continuous_redraw {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            return;
+        }
+        if let Some(deadline) = self.ctx.pending_redraw_at {
+            let now = Instant::now();
+            if now >= deadline {
+                self.ctx.pending_redraw_at = None;
+                let dt_secs = now.duration_since(self.last_tick_at).as_secs_f32().clamp(0.001, 0.1);
+                self.last_tick_at = now;
+                self.app.update(AppEvent::Tick { dt_secs }, &mut self.ctx);
+                self.flush_gpu_resources();
+                self.layout_dirty = true;
+                self.request_redraw();
+                if let Some(next_deadline) = self.ctx.pending_redraw_at {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(next_deadline));
+                } else {
+                    event_loop.set_control_flow(ControlFlow::Wait);
+                }
+            } else {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            }
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+        }
+    }
 }
 
 pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) -> Result<(), String> {
@@ -735,6 +786,8 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         init_width: opts.width,
         init_height: opts.height,
         vsync: opts.vsync,
+        decorations: opts.decorations,
+        resizable: opts.resizable,
         app,
         ctx,
         window: None,
@@ -760,6 +813,7 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         dragging: false,
         last_drag_pos: (0.0, 0.0),
         last_frame_at: Instant::now(),
+        last_tick_at: Instant::now(),
         frame_index: 0,
         layout_dirty: true,
     };

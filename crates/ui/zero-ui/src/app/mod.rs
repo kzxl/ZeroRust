@@ -80,6 +80,7 @@ pub enum AppEvent {
     DroppedFile(PathBuf),
     ScaleFactorChanged(f32),
     ThemeChanged { is_dark: bool },
+    Tick { dt_secs: f32 },
     FrameRendered { frame_index: u64, frame_ms: f64 },
     Wake,
 }
@@ -138,12 +139,17 @@ pub struct UiContext {
     pub cursor_pos: (f32, f32),
     pub track_mouse_move: bool,
     pub fullscreen: bool,
+    pub maximized: bool,
     pub(super) should_exit: bool,
     next_handle_id: u64,
     pub(super) pending_uploads: Vec<PendingUpload>,
     pub(super) pending_removals: Vec<ImageHandle>,
     pub(super) pending_title: Option<String>,
     pub(super) pending_fullscreen: Option<bool>,
+    pub(super) pending_minimized: bool,
+    pub(super) pending_maximized: Option<bool>,
+    pub(super) pending_drag_window: bool,
+    pub(super) pending_redraw_at: Option<std::time::Instant>,
     pub(super) waker: UiWaker,
 }
 
@@ -172,12 +178,17 @@ impl UiContext {
             cursor_pos: (0.0, 0.0),
             track_mouse_move: false,
             fullscreen: false,
+            maximized: false,
             should_exit: false,
             next_handle_id: 1,
             pending_uploads: Vec::new(),
             pending_removals: Vec::new(),
             pending_title: None,
             pending_fullscreen: None,
+            pending_minimized: false,
+            pending_maximized: None,
+            pending_drag_window: false,
+            pending_redraw_at: None,
             waker: UiWaker::default(),
         }
     }
@@ -188,6 +199,15 @@ impl UiContext {
 
     pub fn set_continuous_redraw(&mut self, enabled: bool) {
         self.continuous_redraw = enabled;
+    }
+
+    /// Schedules a `Tick` + redraw after `delay` via `ControlFlow::WaitUntil` (0% idle CPU/GPU).
+    pub fn request_redraw_after(&mut self, delay: std::time::Duration) {
+        let target = std::time::Instant::now() + delay;
+        self.pending_redraw_at = Some(match self.pending_redraw_at {
+            Some(prev) => prev.min(target),
+            None => target,
+        });
     }
 
     pub fn set_track_mouse_move(&mut self, enabled: bool) {
@@ -201,6 +221,23 @@ impl UiContext {
 
     pub fn toggle_fullscreen(&mut self) {
         self.set_fullscreen(!self.fullscreen);
+    }
+
+    pub fn set_minimized(&mut self) {
+        self.pending_minimized = true;
+    }
+
+    pub fn set_maximized(&mut self, maximized: bool) {
+        self.maximized = maximized;
+        self.pending_maximized = Some(maximized);
+    }
+
+    pub fn toggle_maximized(&mut self) {
+        self.set_maximized(!self.maximized);
+    }
+
+    pub fn start_window_drag(&mut self) {
+        self.pending_drag_window = true;
     }
 
     pub fn set_focus(&mut self, action: Option<ActionId>) {
@@ -315,6 +352,8 @@ pub struct RunOptions {
     pub width: u32,
     pub height: u32,
     pub vsync: bool,
+    pub decorations: bool,
+    pub resizable: bool,
 }
 
 impl Default for RunOptions {
@@ -324,7 +363,21 @@ impl Default for RunOptions {
             width: 1280,
             height: 800,
             vsync: true,
+            decorations: true,
+            resizable: true,
         }
+    }
+}
+
+impl RunOptions {
+    pub fn with_decorations(mut self, decorations: bool) -> Self {
+        self.decorations = decorations;
+        self
+    }
+
+    pub fn with_resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+        self
     }
 }
 
@@ -340,6 +393,7 @@ pub fn run<A: ZApplication + 'static>(
             width,
             height,
             vsync: true,
+            ..Default::default()
         },
         app,
     )

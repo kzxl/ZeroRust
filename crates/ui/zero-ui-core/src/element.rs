@@ -149,6 +149,7 @@ pub struct Element {
     pub stop_pointer: bool,
     pub focus_trap: bool,
     pub disabled: bool,
+    pub portal: bool,
 }
 
 impl Element {
@@ -166,6 +167,7 @@ impl Element {
             stop_pointer: false,
             focus_trap: false,
             disabled: false,
+            portal: false,
         }
     }
 
@@ -486,6 +488,11 @@ impl Element {
 
     pub fn focus_trap(mut self) -> Self {
         self.focus_trap = true;
+        self
+    }
+
+    pub fn portal(mut self) -> Self {
+        self.portal = true;
         self
     }
 

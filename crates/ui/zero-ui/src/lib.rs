@@ -16,9 +16,9 @@ pub use widgets::{
     z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view, z_scroll_view_interactive,
     z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
     z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input,
-    z_text_input_state, z_toast, z_toggle_button, z_tooltip, z_tree_view, z_virtual_table,
-    DataGridColumn, DataGridConfig, MenuItem, SortDirection, StatusTone, TableColumn,
-    TextInputState, TreeNodeItem, ZIcon,
+    z_text_input_state, z_textarea, z_toast, z_toggle_button, z_tooltip, z_tree_view,
+    z_virtual_table, z_window_titlebar, DataGridColumn, DataGridConfig, MenuItem, SortDirection,
+    StatusTone, TableColumn, TextAreaState, TextInputState, TreeNodeItem, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -629,5 +629,107 @@ mod tests {
         assert!((splitter_size_from_pointer(50.0, 0.0, 160.0, 420.0) - 160.0).abs() < 0.01);
         assert!((splitter_size_from_pointer(280.0, 0.0, 160.0, 420.0) - 280.0).abs() < 0.01);
         assert!((splitter_size_from_pointer(900.0, 0.0, 160.0, 420.0) - 420.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_input_horizontal_scroll_tracks_caret_beyond_viewport() {
+        let mut st = TextInputState::default();
+        st.visible_chars = 8;
+        st.set_focused(true);
+        st.handle_event(
+            &AppEvent::TextInput("abcdefghijklmno".to_string()),
+            KeyModifiers::default(),
+        );
+        assert!(st.scroll_chars > 0);
+        let prev_scroll = st.scroll_chars;
+
+        // Moving caret back to Home resets horizontal scroll to 0.
+        st.handle_event(
+            &AppEvent::KeyPress(winit::keyboard::KeyCode::Home),
+            KeyModifiers::default(),
+        );
+        assert_eq!(st.scroll_chars, 0);
+
+        // Moving back to End restores scrolled offset cleanly.
+        st.handle_event(
+            &AppEvent::KeyPress(winit::keyboard::KeyCode::End),
+            KeyModifiers::default(),
+        );
+        assert_eq!(st.scroll_chars, prev_scroll);
+    }
+
+    #[test]
+    fn text_area_multiline_enter_arrow_up_down_selection_and_undo_work() {
+        let mut ta = TextAreaState::default();
+        ta.set_focused(true);
+        ta.handle_event(
+            &AppEvent::TextInput("alpha".to_string()),
+            KeyModifiers::default(),
+        );
+        ta.handle_event(
+            &AppEvent::KeyPress(winit::keyboard::KeyCode::Enter),
+            KeyModifiers::default(),
+        );
+        ta.handle_event(
+            &AppEvent::TextInput("beta".to_string()),
+            KeyModifiers::default(),
+        );
+        assert_eq!(ta.value, "alpha\nbeta");
+        assert_eq!(ta.line_count(), 2);
+        assert_eq!(ta.line_col(), (2, 5));
+
+        // ArrowUp keeps column alignment (clamped to end of line 1 -> col 6 after "alpha" wait: len 5 -> col 5).
+        ta.handle_event(
+            &AppEvent::KeyPress(winit::keyboard::KeyCode::ArrowUp),
+            KeyModifiers::default(),
+        );
+        assert_eq!(ta.line_col().0, 1);
+
+        // Shift+ArrowDown extends selection back onto line 2.
+        ta.handle_event(
+            &AppEvent::KeyPress(winit::keyboard::KeyCode::ArrowDown),
+            KeyModifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        assert!(ta.selected_text().is_some());
+
+        // Undo reverts the last TextInput ("beta") cleanly.
+        assert!(ta.undo());
+        assert_eq!(ta.value, "alpha\n");
+    }
+
+    #[test]
+    fn window_titlebar_and_textarea_layout_cleanly() {
+        let theme = ZTheme::obsidian_dark();
+        let mut ta = TextAreaState::default();
+        ta.value = "line1\nline2\nline3\nline4\nline5".to_string();
+        ta.set_focused(true);
+        ta.scroll_by(-1, 3);
+        assert_eq!(ta.scroll_line, 1);
+
+        let root = col()
+            .w(800.0)
+            .h(480.0)
+            .child(z_window_titlebar(
+                "ZeroUI Frameless",
+                action_id("p8.drag"),
+                action_id("p8.min"),
+                action_id("p8.max"),
+                action_id("p8.close"),
+                false,
+                &theme,
+            ))
+            .child(z_textarea(&ta, "Notes", 3, action_id("p8.ta"), &theme));
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 800.0, 480.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 800.0, 480.0), None, false, &mut dl);
+        assert!(!dl.quads.is_empty());
+        assert!(!dl.texts.is_empty());
     }
 }

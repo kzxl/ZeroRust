@@ -702,4 +702,97 @@ mod tests {
         assert!((lx - 6.0).abs() < 0.01);
         assert!((ly - 6.0).abs() < 0.01);
     }
+
+    #[test]
+    fn portal_escapes_parent_clip_and_receives_hit_test_outside_scroll_bounds() {
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        let clipped_action = action_id("p8.clipped_btn");
+        let portal_action = action_id("p8.portal_btn");
+
+        let root = col()
+            .w(320.0)
+            .h(240.0)
+            .child(
+                col()
+                    .w(200.0)
+                    .h(50.0)
+                    .clip()
+                    .child(
+                        box_el()
+                            .w(120.0)
+                            .h(30.0)
+                            .no_shrink()
+                            .on_click(clipped_action),
+                    )
+                    .child(
+                        box_el()
+                            .w(120.0)
+                            .h(30.0)
+                            .no_shrink()
+                            .bg(Color::rgb_u8(50, 90, 200))
+                            .on_click(clipped_action),
+                    )
+                    .child(
+                        box_el()
+                            .absolute()
+                            .left(10.0)
+                            .top(80.0)
+                            .w(140.0)
+                            .h(36.0)
+                            .portal()
+                            .bg(Color::rgb_u8(20, 140, 220))
+                            .on_click(portal_action),
+                    ),
+            );
+
+        tree.build_and_layout(root, 320.0, 240.0, &mut measurer);
+
+        // Non-portal overflowing child below h=50.0 is clipped out of hit-testing,
+        // while the portal overlay at y=80..116 escapes the parent clip and hits.
+        assert_eq!(tree.hit_test_detail(30.0, 95.0).and_then(|h| h.action), Some(portal_action));
+        assert_eq!(tree.hit_test_detail(180.0, 45.0).and_then(|h| h.action), None);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 320.0, 240.0), None, false, &mut dl);
+        let portal_quad = dl
+            .quads
+            .iter()
+            .find(|q| q.bg_color == Color::rgb_u8(20, 140, 220))
+            .expect("portal quad must be emitted");
+        assert!((portal_quad.clip_rect.w - 320.0).abs() < 0.01);
+        assert!((portal_quad.clip_rect.h - 240.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rounded_image_and_clipped_text_propagate_clip_radius() {
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        let root = col()
+            .w(240.0)
+            .h(180.0)
+            .child(
+                box_el()
+                    .w(120.0)
+                    .h(40.0)
+                    .rounded(12.0)
+                    .clip()
+                    .child(text("Clipped").font_size(14.0)),
+            )
+            .child(
+                image_el(ImageHandle(7), 64, 64)
+                    .w(64.0)
+                    .h(64.0)
+                    .rounded(16.0),
+            );
+
+        tree.build_and_layout(root, 240.0, 180.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 240.0, 180.0), None, false, &mut dl);
+        assert_eq!(dl.texts.len(), 1);
+        assert!((dl.texts[0].clip_radius - 12.0).abs() < 0.01);
+        assert_eq!(dl.images.len(), 1);
+        assert!((dl.images[0].clip_radius - 16.0).abs() < 0.01);
+    }
 }

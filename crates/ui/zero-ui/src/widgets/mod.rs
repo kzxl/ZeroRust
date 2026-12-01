@@ -4,6 +4,7 @@ pub mod feedback;
 pub mod icons;
 pub mod inputs;
 pub mod navigation;
+pub mod text_area;
 pub mod text_input;
 
 pub use buttons::{
@@ -27,6 +28,7 @@ pub use inputs::{
 pub use navigation::{
     scroll_offset_from_pointer, splitter_size_from_pointer, z_breadcrumb, z_card, z_context_menu,
     z_divider_h, z_divider_v, z_modal, z_scroll_view, z_scroll_view_interactive, z_sidebar_item,
-    z_splitter_h, z_splitter_v, z_tabs, MenuItem,
+    z_splitter_h, z_splitter_v, z_tabs, z_window_titlebar, MenuItem,
 };
+pub use text_area::{z_textarea, TextAreaState};
 pub use text_input::{z_text_input, z_text_input_state, TextInputState};

@@ -176,6 +176,7 @@ struct TexIn {
     @location(3) clip_rect: vec4<f32>,
     @location(4) mode: u32, // bit0: 0=image 1=glyph, bits1..2: rot90, bit3: flipH, bit4: flipV, bit5: nearest, bit6: grid
     @location(5) tex_size: vec2<u32>,
+    @location(6) clip_radius: f32,
 };
 
 struct TexOut {
@@ -186,6 +187,7 @@ struct TexOut {
     @location(3) screen_px: vec2<f32>,
     @location(4) @interpolate(flat) mode: u32,
     @location(5) @interpolate(flat) tex_size: vec2<u32>,
+    @location(6) @interpolate(flat) clip_radius: f32,
 };
 
 fn transform_image_corner(corner: vec2<f32>, mode: u32) -> vec2<f32> {
@@ -227,6 +229,7 @@ fn vs_tex(in: TexIn) -> TexOut {
     out.screen_px = px;
     out.mode = in.mode;
     out.tex_size = in.tex_size;
+    out.clip_radius = in.clip_radius;
     return out;
 }
 
@@ -250,6 +253,18 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
     if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
         in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
         discard;
+    }
+
+    var clip_alpha = 1.0;
+    if (in.clip_radius > 0.01) {
+        let clip_half = c.zw * 0.5;
+        let clip_center = c.xy + clip_half;
+        let cr = min(in.clip_radius, min(clip_half.x, clip_half.y));
+        let cdist = sd_rounded_box(in.screen_px - clip_center, clip_half, cr);
+        clip_alpha = 1.0 - smoothstep(-0.75, 0.75, cdist);
+        if (clip_alpha <= 0.001) {
+            discard;
+        }
     }
 
     var out_color = texel * vec4<f32>(to_output_rgb(in.tint.rgb), in.tint.a);
@@ -292,6 +307,7 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
             }
         }
     }
+    out_color.a *= clip_alpha;
     if (out_color.a <= 0.001) {
         discard;
     }

@@ -1,3 +1,4 @@
+use crate::widgets::icons::{z_icon, ZIcon};
 use zero_ui_core::{
     box_el, clamp_overlay_pos, col, row, spacer, text, text_static, A11yRole, ActionId, Color,
     CursorKind, Element, Rect, ZTheme,
@@ -445,4 +446,89 @@ pub fn z_splitter_h(action: ActionId, theme: &ZTheme) -> Element {
         .items_center()
         .justify_center()
         .child(box_el().w_full().h(1.0).bg(theme.border_subtle))
+}
+
+/// Frameless window custom titlebar with draggable title area and minimize/maximize/close chrome buttons.
+pub fn z_window_titlebar(
+    title: &str,
+    drag_action: ActionId,
+    min_action: ActionId,
+    max_action: ActionId,
+    close_action: ActionId,
+    is_maximized: bool,
+    theme: &ZTheme,
+) -> Element {
+    let max_glyph = if is_maximized { "\u{29C9}" } else { "\u{25A1}" };
+    row()
+        .w_full()
+        .h(34.0)
+        .no_shrink()
+        .bg(theme.bg_card)
+        .border_bottom(1.0, theme.border_subtle)
+        .items_center()
+        .child(
+            row()
+                .flex_1()
+                .h_full()
+                .px(12.0)
+                .items_center()
+                .on_drag(drag_action)
+                .child(
+                    text(title)
+                        .font_size(12.5)
+                        .bold()
+                        .color(theme.text_primary),
+                ),
+        )
+        .child(
+            row()
+                .h_full()
+                .items_center()
+                .child(
+                    box_el()
+                        .w(40.0)
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .hover_bg(theme.bg_hover)
+                        .active_bg(theme.bg_active)
+                        .cursor(CursorKind::Pointer)
+                        .a11y_role(A11yRole::Button)
+                        .a11y_label("Minimize")
+                        .on_click(min_action)
+                        .child(z_icon(ZIcon::Minus, 13.0, theme.text_secondary)),
+                )
+                .child(
+                    box_el()
+                        .w(40.0)
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .hover_bg(theme.bg_hover)
+                        .active_bg(theme.bg_active)
+                        .cursor(CursorKind::Pointer)
+                        .a11y_role(A11yRole::Button)
+                        .a11y_label(if is_maximized { "Restore" } else { "Maximize" })
+                        .on_click(max_action)
+                        .child(
+                            text_static(max_glyph)
+                                .font_size(11.0)
+                                .color(theme.text_secondary),
+                        ),
+                )
+                .child(
+                    box_el()
+                        .w(42.0)
+                        .h_full()
+                        .items_center()
+                        .justify_center()
+                        .hover_bg(theme.danger)
+                        .active_bg(theme.bg_active)
+                        .cursor(CursorKind::Pointer)
+                        .a11y_role(A11yRole::Button)
+                        .a11y_label("Close")
+                        .on_click(close_action)
+                        .child(z_icon(ZIcon::Close, 13.0, theme.text_secondary)),
+                ),
+        )
 }

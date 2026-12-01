@@ -14,11 +14,38 @@ pub struct TextInputState {
     pub focused: bool,
     pub preedit: String,
     pub password: bool,
+    pub scroll_chars: usize,
+    pub visible_chars: usize,
     undo_stack: Vec<(String, usize)>,
     redo_stack: Vec<(String, usize)>,
 }
 
 impl TextInputState {
+    #[inline]
+    fn effective_visible_chars(&self) -> usize {
+        if self.visible_chars == 0 {
+            28
+        } else {
+            self.visible_chars.max(4)
+        }
+    }
+
+    pub fn ensure_cursor_visible(&mut self, max_visible: usize) {
+        let cap = max_visible.max(4);
+        let total_chars = self.value.chars().count();
+        let cur = self.clamp_boundary(self.cursor);
+        let cur_chars = self.value[..cur].chars().count();
+        if cur_chars < self.scroll_chars {
+            self.scroll_chars = cur_chars;
+        } else if cur_chars >= self.scroll_chars + cap {
+            self.scroll_chars = cur_chars.saturating_sub(cap - 1);
+        }
+        let max_scroll = total_chars.saturating_sub(cap.saturating_sub(1));
+        if self.scroll_chars > max_scroll {
+            self.scroll_chars = max_scroll;
+        }
+    }
+
     pub fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
         if !focused {
@@ -26,6 +53,7 @@ impl TextInputState {
             self.anchor = None;
         } else {
             self.cursor = self.clamp_boundary(self.cursor);
+            self.ensure_cursor_visible(self.effective_visible_chars());
         }
     }
 
@@ -37,6 +65,7 @@ impl TextInputState {
         self.cursor = 0;
         self.anchor = None;
         self.preedit.clear();
+        self.scroll_chars = 0;
     }
 
     fn push_undo(&mut self) {
@@ -55,6 +84,7 @@ impl TextInputState {
         self.value = prev_val;
         self.cursor = self.clamp_boundary(prev_cur);
         self.anchor = None;
+        self.ensure_cursor_visible(self.effective_visible_chars());
         true
     }
 
@@ -66,6 +96,7 @@ impl TextInputState {
         self.value = next_val;
         self.cursor = self.clamp_boundary(next_cur);
         self.anchor = None;
+        self.ensure_cursor_visible(self.effective_visible_chars());
         true
     }
 
@@ -93,12 +124,13 @@ impl TextInputState {
         self.value.insert_str(pos, s);
         self.cursor = pos + s.len();
         self.anchor = None;
+        self.ensure_cursor_visible(self.effective_visible_chars());
     }
 
     /// Maps a logical pointer X coordinate inside `rect` to the nearest UTF-8 byte boundary.
     pub fn hit_char_index(&self, x: f32, rect: Rect) -> usize {
         let rel_x = (x - (rect.x + 10.0)).max(0.0);
-        let char_pos = (rel_x / 7.0).round() as usize;
+        let char_pos = self.scroll_chars + (rel_x / 7.0).round() as usize;
         self.value
             .char_indices()
             .nth(char_pos)
@@ -120,6 +152,9 @@ impl TextInputState {
                 rect,
                 ..
             } if *a == action => {
+                if rect.w > 24.0 {
+                    self.visible_chars = ((rect.w - 20.0) / 7.0).floor().max(4.0) as usize;
+                }
                 self.set_focused(true);
                 let idx = self.hit_char_index(*x, *rect);
                 self.move_cursor(idx, modifiers.shift);
@@ -132,6 +167,9 @@ impl TextInputState {
                 ..
             } if *a == action => {
                 if self.focused {
+                    if rect.w > 24.0 {
+                        self.visible_chars = ((rect.w - 20.0) / 7.0).floor().max(4.0) as usize;
+                    }
                     let idx = self.hit_char_index(*x, *rect);
                     self.move_cursor(idx, true);
                 }
@@ -145,6 +183,7 @@ impl TextInputState {
                     let (s, e) = word_bounds_at(&self.value, self.cursor);
                     self.anchor = Some(s);
                     self.cursor = e;
+                    self.ensure_cursor_visible(self.effective_visible_chars());
                 }
                 false
             }
@@ -193,6 +232,7 @@ impl TextInputState {
                         self.cursor = prev;
                         changed = true;
                     }
+                    self.ensure_cursor_visible(self.effective_visible_chars());
                 }
                 KeyCode::Delete => {
                     if self.selected_range().is_some() {
@@ -208,10 +248,12 @@ impl TextInputState {
                         self.value.replace_range(self.cursor..next, "");
                         changed = true;
                     }
+                    self.ensure_cursor_visible(self.effective_visible_chars());
                 }
                 KeyCode::KeyA if modifiers.ctrl => {
                     self.anchor = Some(0);
                     self.cursor = self.value.len();
+                    self.ensure_cursor_visible(self.effective_visible_chars());
                 }
                 KeyCode::KeyC if modifiers.ctrl => {
                     if !self.password {
@@ -228,6 +270,7 @@ impl TextInputState {
                             if self.delete_selection() {
                                 changed = true;
                             }
+                            self.ensure_cursor_visible(self.effective_visible_chars());
                         }
                     }
                 }
@@ -282,6 +325,7 @@ impl TextInputState {
             self.anchor = None;
         }
         self.cursor = self.clamp_boundary(next_pos);
+        self.ensure_cursor_visible(self.effective_visible_chars());
     }
 
     fn delete_selection(&mut self) -> bool {
@@ -429,19 +473,27 @@ pub fn z_text_input_state(
         return box_node.child(text(placeholder).font_size(12.5).color(theme.text_muted));
     }
 
+    let scroll_b = state
+        .value
+        .char_indices()
+        .nth(state.scroll_chars)
+        .map(|(i, _)| i)
+        .unwrap_or(state.value.len());
+
     if !state.focused {
-        let disp = slice_display(&state.value, state.password, 0, state.value.len());
+        let disp = slice_display(&state.value, state.password, scroll_b, state.value.len());
         return box_node.child(text(disp).font_size(12.5).color(theme.text_primary));
     }
 
     let cur = state.clamp_boundary(state.cursor);
     if let Some((sel_s, sel_e)) = state.selected_range() {
-        if sel_s > 0 {
-            let pre = slice_display(&state.value, state.password, 0, sel_s);
+        let vis_sel_s = sel_s.max(scroll_b);
+        let vis_sel_e = sel_e.max(scroll_b);
+        if vis_sel_s > scroll_b {
+            let pre = slice_display(&state.value, state.password, scroll_b, vis_sel_s);
             box_node = box_node.child(text(pre).font_size(12.5).color(theme.text_primary));
         }
-        let sel_txt = slice_display(&state.value, state.password, sel_s, sel_e);
-        if cur == sel_s {
+        if cur >= scroll_b && cur == sel_s {
             box_node = box_node.child(
                 box_el()
                     .w(1.5)
@@ -450,13 +502,16 @@ pub fn z_text_input_state(
                     .bg(theme.primary_accent),
             );
         }
-        box_node = box_node.child(
-            box_el()
-                .rounded(2.0)
-                .bg(theme.selection_bg)
-                .child(text(sel_txt).font_size(12.5).color(theme.text_primary)),
-        );
-        if cur == sel_e {
+        if vis_sel_e > vis_sel_s {
+            let sel_txt = slice_display(&state.value, state.password, vis_sel_s, vis_sel_e);
+            box_node = box_node.child(
+                box_el()
+                    .rounded(2.0)
+                    .bg(theme.selection_bg)
+                    .child(text(sel_txt).font_size(12.5).color(theme.text_primary)),
+            );
+        }
+        if cur >= scroll_b && cur == sel_e {
             box_node = box_node.child(
                 box_el()
                     .w(1.5)
@@ -465,13 +520,13 @@ pub fn z_text_input_state(
                     .bg(theme.primary_accent),
             );
         }
-        if sel_e < state.value.len() {
-            let post = slice_display(&state.value, state.password, sel_e, state.value.len());
+        if vis_sel_e < state.value.len() {
+            let post = slice_display(&state.value, state.password, vis_sel_e, state.value.len());
             box_node = box_node.child(text(post).font_size(12.5).color(theme.text_primary));
         }
     } else {
-        if cur > 0 {
-            let left = slice_display(&state.value, state.password, 0, cur);
+        if cur > scroll_b {
+            let left = slice_display(&state.value, state.password, scroll_b, cur);
             box_node = box_node.child(text(left).font_size(12.5).color(theme.text_primary));
         }
         if !state.preedit.is_empty() {
@@ -493,8 +548,9 @@ pub fn z_text_input_state(
                 .no_shrink()
                 .bg(theme.primary_accent),
         );
-        if cur < state.value.len() {
-            let right = slice_display(&state.value, state.password, cur, state.value.len());
+        let right_start = cur.max(scroll_b);
+        if right_start < state.value.len() {
+            let right = slice_display(&state.value, state.password, right_start, state.value.len());
             box_node = box_node.child(text(right).font_size(12.5).color(theme.text_primary));
         }
     }

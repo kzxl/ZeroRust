@@ -26,6 +26,7 @@ mod tests {
             text_align: TextAlign::Left,
             text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+            clip_radius: 0.0,
         };
         let mut instances = Vec::new();
         engine.layout_text_instances(&cmd, 1.0, &mut instances);
@@ -87,6 +88,7 @@ mod tests {
             text_align: TextAlign::Left,
             text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+            clip_radius: 0.0,
         };
         let mut inst1 = Vec::new();
         let mut inst2 = Vec::new();
@@ -111,6 +113,7 @@ mod tests {
             text_align: TextAlign::Left,
             text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 1280.0, 800.0),
+            clip_radius: 0.0,
         };
         let mut out = Vec::new();
         engine.layout_text_instances(&cmd, 1.0, &mut out);
@@ -138,6 +141,7 @@ mod tests {
             text_align: TextAlign::Left,
             text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+            clip_radius: 0.0,
         };
         let mut out = Vec::new();
         engine.layout_text_instances(&cmd, 1.0, &mut out);
@@ -186,6 +190,7 @@ mod tests {
             text_align: TextAlign::Left,
             text_overflow: TextOverflow::Clip,
             clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+            clip_radius: 0.0,
         };
         let mut out = Vec::new();
         engine.begin_text_pass();
@@ -217,6 +222,7 @@ mod tests {
             text_align: align,
             text_overflow: overflow,
             clip_rect: Rect::new(0.0, 0.0, 400.0, 100.0),
+            clip_radius: 0.0,
         };
 
         let mut left_out = Vec::new();
