@@ -212,11 +212,20 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
             cov = pow(cov, gamma);
         }
         out_color = vec4<f32>(to_output_rgb(in.tint.rgb), cov * in.tint.a);
-    } else if ((in.mode & 64u) != 0u && px_per_texel >= 6.0) {
-        let f = fract(texel_pos);
-        let d = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * px_per_texel;
-        if (d < 0.75) {
-            out_color = vec4<f32>(mix(out_color.rgb, vec3<f32>(0.5, 0.5, 0.5), 0.38), out_color.a);
+    } else {
+        if ((in.mode & 128u) != 0u) {
+            let cell = vec2<i32>(floor(in.screen_px / 12.0));
+            let odd = ((cell.x + cell.y) & 1) != 0;
+            let cb = select(0.20, 0.30, odd);
+            let cb_out = to_output_rgb(vec3<f32>(cb, cb, cb));
+            out_color = vec4<f32>(mix(cb_out, out_color.rgb, out_color.a), 1.0);
+        }
+        if ((in.mode & 64u) != 0u && px_per_texel >= 6.0) {
+            let f = fract(texel_pos);
+            let d = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * px_per_texel;
+            if (d < 0.75) {
+                out_color = vec4<f32>(mix(out_color.rgb, vec3<f32>(0.5, 0.5, 0.5), 0.38), out_color.a);
+            }
         }
     }
     if (out_color.a <= 0.001) {
