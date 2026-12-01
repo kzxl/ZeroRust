@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     # Industrial, Robotics & Embedded Control
     "crates/industrial/zero-core",
+    "crates/industrial/zero-concurrency",
     "crates/industrial/zero-bus",
     "crates/industrial/zero-ethercat",
     "crates/industrial/zero-motion",
@@ -51,6 +52,7 @@ members = [
 # Default headless CI/dev target: omits wgpu/winit GUI crates (build/test UI explicitly with `-p zero-ui*`).
 default-members = [
     "crates/industrial/zero-core",
+    "crates/industrial/zero-concurrency",
     "crates/industrial/zero-bus",
     "crates/industrial/zero-ethercat",
     "crates/industrial/zero-motion",
@@ -95,6 +97,7 @@ categories = ["embedded", "gui", "multimedia::images", "network-programming", "s
 
 [workspace.dependencies]
 zero-core = { path = "crates/industrial/zero-core", default-features = false }
+zero-concurrency = { path = "crates/industrial/zero-concurrency", default-features = false }
 zero-bus = { path = "crates/industrial/zero-bus", default-features = false }
 zero-motion = { path = "crates/industrial/zero-motion", default-features = false }
 zero-dsp = { path = "crates/industrial/zero-dsp", default-features = false }
