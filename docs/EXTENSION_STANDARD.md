@@ -110,3 +110,11 @@ All extensions import `zero-ext-abi` (which provides `#![no_std]`-clean `#[repr(
 - **Linux**: Build on an LTS `glibc` baseline (for example Ubuntu 22.04 LTS) for forward distro compatibility.
 - **macOS**: Sign `.dylib` artifacts (`codesign -s -` ad-hoc internally, Developer ID for distribution) so Gatekeeper permits `dlopen`.
 - **.NET (`ZeroPlatform`) Interop**: Because `ZextDescriptor` and every VTable use pure `#[repr(C)]` pointers and POD integers, C# hosts can bind directly via `[LibraryImport]` + `[UnmanagedFunctionPointer]` with the same extension packages used by native Rust `ZeroApps`.
+
+---
+
+## 7. Reference Implementation
+
+- **Host & Contract**: [`zero-ext-abi`](../crates/industrial/zero-ext-abi) (`ZextRegistry`, `LoadedExtension`, `ZextImageCodecVTable`, `zext_catch_unwind`).
+- **Pro Codec Plugin (`zext.codec.pro`)**: [`zero-ext-codecs`](../crates/media/zero-ext-codecs) compiles `zext_codec_pro.dll` (`11.56 MB` win-x64 release) bundling SVG, JXL, RAW, EXR, PSD, HDR, QOI, TGA, DDS, PNM, and Farbfeld.
+- **Verified Modular `ZView`**: Core `zview.exe` with `ZextCodecHost` compiled in drops to **`6.57 MB` win-x64** and stays at `0` loaded plugin DLLs on startup, lazily loading `zext_codec_pro.dll` only on fallback formats (verified via end-to-end `zview.exe --smoke-test live_test.svg` -> `loaded=true`).

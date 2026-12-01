@@ -43,6 +43,7 @@ members = [
     "crates/media/zero-graphics-ffi",
     "crates/media/zero-image",
     "crates/media/zero-image-ffi",
+    "crates/media/zero-ext-codecs",
 
     # Desktop GPU UI Framework (ZeroUI)
     "crates/ui/zero-ui-core",
@@ -86,6 +87,7 @@ default-members = [
     "crates/media/zero-graphics-ffi",
     "crates/media/zero-image",
     "crates/media/zero-image-ffi",
+    "crates/media/zero-ext-codecs",
     "crates/ui/zero-ui-core",
 ]
 

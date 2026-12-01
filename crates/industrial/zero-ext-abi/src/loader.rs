@@ -48,6 +48,11 @@ pub struct LoadedExtension {
     _library: libloading::Library,
 }
 
+// SAFETY: `descriptor` points to a static `'static` C-ABI descriptor owned by `_library`
+// (`libloading::Library` is Send+Sync) and unloaded only in `Drop`.
+unsafe impl Send for LoadedExtension {}
+unsafe impl Sync for LoadedExtension {}
+
 impl Drop for LoadedExtension {
     fn drop(&mut self) {
         if !self.descriptor.is_null() {
