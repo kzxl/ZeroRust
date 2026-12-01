@@ -23,11 +23,11 @@ struct QuadIn {
 struct QuadOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) local_pos: vec2<f32>,
-    @location(1) half_size: vec2<f32>,
-    @location(2) bg_color: vec4<f32>,
-    @location(3) border_color: vec4<f32>,
-    @location(4) clip_rect: vec4<f32>,
-    @location(5) params: vec4<f32>,
+    @location(1) @interpolate(flat) half_size: vec2<f32>,
+    @location(2) @interpolate(flat) bg_color: vec4<f32>,
+    @location(3) @interpolate(flat) border_color: vec4<f32>,
+    @location(4) @interpolate(flat) clip_rect: vec4<f32>,
+    @location(5) @interpolate(flat) params: vec4<f32>,
     @location(6) screen_px: vec2<f32>,
 };
 
@@ -55,8 +55,8 @@ fn vs_quad(in: QuadIn) -> QuadOut {
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
     out.half_size = in.rect.zw * 0.5;
     out.local_pos = (corner - vec2<f32>(0.5, 0.5)) * in.rect.zw;
-    out.bg_color = in.bg_color;
-    out.border_color = in.border_color;
+    out.bg_color = vec4<f32>(to_output_rgb(in.bg_color.rgb), in.bg_color.a);
+    out.border_color = vec4<f32>(to_output_rgb(in.border_color.rgb), in.border_color.a);
     out.clip_rect = in.clip_rect;
     out.params = in.params;
     out.screen_px = px;
@@ -121,7 +121,7 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
         if (final_a <= 0.001) {
             discard;
         }
-        return vec4<f32>(to_output_rgb(in.bg_color.rgb), final_a);
+        return vec4<f32>(in.bg_color.rgb, final_a);
     }
 
     var color = in.bg_color;
@@ -156,11 +156,11 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     if (color.a <= 0.001) {
         discard;
     }
-    return vec4<f32>(to_output_rgb(color.rgb), color.a);
+    return color;
 }
 
 // ============================================================
-// Pipeline 2: Instanced Textured Quad (Glyph Atlas & Images)
+// Pipeline 2: Instanced Textured Quad (Images & Texture Effects)
 // ============================================================
 
 @group(1) @binding(0)
@@ -182,12 +182,13 @@ struct TexIn {
 struct TexOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) tint: vec4<f32>,
-    @location(2) clip_rect: vec4<f32>,
+    @location(1) @interpolate(flat) tint: vec4<f32>,
+    @location(2) @interpolate(flat) clip_rect: vec4<f32>,
     @location(3) screen_px: vec2<f32>,
     @location(4) @interpolate(flat) mode: u32,
     @location(5) @interpolate(flat) tex_size: vec2<u32>,
     @location(6) @interpolate(flat) clip_radius: f32,
+    @location(7) @interpolate(flat) raw_lum: f32,
 };
 
 fn transform_image_corner(corner: vec2<f32>, mode: u32) -> vec2<f32> {
@@ -224,12 +225,13 @@ fn vs_tex(in: TexIn) -> TexOut {
     var out: TexOut;
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = mix(in.uv_rect.xy, in.uv_rect.zw, uv_corner);
-    out.tint = in.tint;
+    out.tint = vec4<f32>(to_output_rgb(in.tint.rgb), in.tint.a);
     out.clip_rect = in.clip_rect;
     out.screen_px = px;
     out.mode = in.mode;
     out.tex_size = in.tex_size;
     out.clip_radius = in.clip_radius;
+    out.raw_lum = dot(in.tint.rgb, vec3<f32>(0.299, 0.587, 0.114));
     return out;
 }
 
@@ -267,16 +269,15 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
         }
     }
 
-    var out_color = texel * vec4<f32>(to_output_rgb(in.tint.rgb), in.tint.a);
+    var out_color = texel * in.tint;
     if ((in.mode & 1u) != 0u) {
-        // Glyph atlas uses 1-byte `R8Unorm`, exposing coverage in `.r`.
+        // Fallback glyph path using 1-byte `R8Unorm` coverage in `.r`.
         var cov = texel.r;
         if (globals.is_srgb != 0u) {
-            let lum = dot(in.tint.rgb, vec3<f32>(0.299, 0.587, 0.114));
-            let gamma = mix(0.78, 1.0, lum);
+            let gamma = mix(0.62, 1.24, in.raw_lum);
             cov = pow(cov, gamma);
         }
-        out_color = vec4<f32>(to_output_rgb(in.tint.rgb), cov * in.tint.a);
+        out_color = vec4<f32>(in.tint.rgb, cov * in.tint.a);
     } else {
         let ch = (in.mode >> 8u) & 7u;
         if (ch == 0u) {
@@ -312,4 +313,82 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
         discard;
     }
     return out_color;
+}
+
+// ============================================================
+// Pipeline 3: Dedicated Crisp Glyph Atlas Pipeline (Zero fwidth, Early Discard)
+// ============================================================
+
+struct GlyphIn {
+    @builtin(vertex_index) v_idx: u32,
+    @location(0) rect: vec4<f32>,
+    @location(1) uv_rect: vec4<f32>,
+    @location(2) tint: vec4<f32>,
+    @location(3) clip_rect: vec4<f32>,
+    @location(6) clip_radius: f32,
+};
+
+struct GlyphOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) tint: vec4<f32>,
+    @location(2) @interpolate(flat) clip_rect: vec4<f32>,
+    @location(3) screen_px: vec2<f32>,
+    @location(4) @interpolate(flat) clip_radius: f32,
+    @location(5) @interpolate(flat) gamma: f32,
+};
+
+@vertex
+fn vs_glyph(in: GlyphIn) -> GlyphOut {
+    let corner = unit_corner(in.v_idx);
+    let px = in.rect.xy + corner * in.rect.zw;
+    let ndc = vec2<f32>(
+        (px.x / globals.screen_size.x) * 2.0 - 1.0,
+        1.0 - (px.y / globals.screen_size.y) * 2.0
+    );
+    let lum = dot(in.tint.rgb, vec3<f32>(0.299, 0.587, 0.114));
+
+    var out: GlyphOut;
+    out.pos = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = mix(in.uv_rect.xy, in.uv_rect.zw, corner);
+    out.tint = vec4<f32>(to_output_rgb(in.tint.rgb), in.tint.a);
+    out.clip_rect = in.clip_rect;
+    out.screen_px = px;
+    out.clip_radius = in.clip_radius;
+    // Dual-polarity perceptual compensation in linear framebuffer blending:
+    // dark ink gets lower gamma (stem weight preserved); light ink gets >1 gamma (no white halation/bloat).
+    out.gamma = select(1.0, mix(0.62, 1.24, lum), globals.is_srgb != 0u);
+    return out;
+}
+
+@fragment
+fn fs_glyph(in: GlyphOut) -> @location(0) vec4<f32> {
+    let c = in.clip_rect;
+    if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
+        in.screen_px.x > c.x + c.z || in.screen_px.y > c.y + c.w) {
+        discard;
+    }
+
+    let raw_cov = textureSampleLevel(t_diffuse, s_diffuse, in.uv, 0.0).r;
+    if (raw_cov <= 0.001) {
+        discard;
+    }
+
+    var cov = select(raw_cov, pow(raw_cov, in.gamma), abs(in.gamma - 1.0) > 0.001);
+    if (in.clip_radius > 0.01) {
+        let clip_half = c.zw * 0.5;
+        let clip_center = c.xy + clip_half;
+        let cr = min(in.clip_radius, min(clip_half.x, clip_half.y));
+        let cdist = sd_rounded_box(in.screen_px - clip_center, clip_half, cr);
+        cov *= 1.0 - smoothstep(-0.75, 0.75, cdist);
+        if (cov <= 0.001) {
+            discard;
+        }
+    }
+
+    let final_a = cov * in.tint.a;
+    if (final_a <= 0.001) {
+        discard;
+    }
+    return vec4<f32>(in.tint.rgb, final_a);
 }

@@ -4,7 +4,7 @@ mod render;
 
 pub use pipeline::{create_pipelines, create_pipelines_with_cache, PipelineBundle};
 pub use preinit::{GpuInitTimings, GpuPreInit};
-pub use render::{collect_sorted_layers, RenderTimings};
+pub use render::{collect_sorted_layers, snap_quad_rect, RenderTimings};
 
 use crate::text::{TexInstance, ATLAS_SIZE};
 use pipeline::{GlobalsUniform, QuadInstance};
@@ -17,8 +17,11 @@ use wgpu::util::DeviceExt;
 use zero_ui_core::ImageHandle;
 
 pub(super) struct GpuImage {
-    pub(super) _texture: wgpu::Texture,
+    pub(super) texture: wgpu::Texture,
     pub(super) bind_group: wgpu::BindGroup,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) mip_level_count: u32,
 }
 
 /// Instanced wgpu GPU renderer: renders rounded rects/borders in 1 draw call,
@@ -31,8 +34,10 @@ pub struct GpuRenderer {
     init_timings: GpuInitTimings,
     globals_buffer: wgpu::Buffer,
     globals_bind_group: wgpu::BindGroup,
+    last_globals: Option<(u32, u32, u32)>,
     quad_pipeline: wgpu::RenderPipeline,
     tex_pipeline: wgpu::RenderPipeline,
+    glyph_pipeline: wgpu::RenderPipeline,
     tex_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     atlas_texture: wgpu::Texture,
@@ -45,10 +50,15 @@ pub struct GpuRenderer {
     wire_scratch: Vec<QuadInstance>,
     text_scratch: Vec<TexInstance>,
     image_scratch: Vec<TexInstance>,
-    image_meta: Vec<(ImageHandle, i16)>,
+    image_meta: Vec<ImageHandle>,
     layer_scratch: Vec<i16>,
-    quad_ranges: Vec<(i16, std::ops::Range<u32>)>,
-    text_ranges: Vec<(i16, std::ops::Range<u32>)>,
+    quad_ranges: Vec<std::ops::Range<u32>>,
+    text_ranges: Vec<std::ops::Range<u32>>,
+    image_ranges: Vec<std::ops::Range<u32>>,
+    bucket_counts: Vec<u32>,
+    bucket_offsets: Vec<u32>,
+    text_order: Vec<usize>,
+    image_order: Vec<usize>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
 }
@@ -177,6 +187,7 @@ impl GpuRenderer {
         let tex_bind_group_layout = pipelines.tex_bind_group_layout;
         let quad_pipeline = pipelines.quad_pipeline;
         let tex_pipeline = pipelines.tex_pipeline;
+        let glyph_pipeline = pipelines.glyph_pipeline;
 
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ZeroUI Globals"),
@@ -198,10 +209,22 @@ impl GpuRenderer {
         });
 
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ZeroUI Linear Sampler"),
+            label: Some("ZeroUI Image Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+
+        let glyph_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ZeroUI Glyph Nearest Sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Nearest,
             ..Default::default()
         });
 
@@ -231,12 +254,14 @@ impl GpuRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&sampler),
+                    resource: wgpu::BindingResource::Sampler(&glyph_sampler),
                 },
             ],
         });
 
         timings.total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+
+        let initial_globals = (config.width, config.height, u32::from(config.format.is_srgb()));
 
         Ok(Self {
             surface,
@@ -246,8 +271,10 @@ impl GpuRenderer {
             init_timings: timings,
             globals_buffer,
             globals_bind_group,
+            last_globals: Some(initial_globals),
             quad_pipeline,
             tex_pipeline,
+            glyph_pipeline,
             tex_bind_group_layout,
             sampler,
             atlas_texture,
@@ -264,6 +291,11 @@ impl GpuRenderer {
             layer_scratch: Vec::with_capacity(8),
             quad_ranges: Vec::with_capacity(8),
             text_ranges: Vec::with_capacity(8),
+            image_ranges: Vec::with_capacity(8),
+            bucket_counts: Vec::with_capacity(8),
+            bucket_offsets: Vec::with_capacity(8),
+            text_order: Vec::with_capacity(512),
+            image_order: Vec::with_capacity(32),
             images: HashMap::new(),
             next_image_id: 1,
         })
@@ -322,6 +354,71 @@ impl GpuRenderer {
             1
         };
 
+        let reuse_existing = self.images.get(&handle).is_some_and(|img| {
+            img.width == w0 && img.height == h0 && img.mip_level_count == mip_level_count
+        });
+
+        let write_all_mips = |texture: &wgpu::Texture| {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bgra,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w0 * 4),
+                    rows_per_image: Some(h0),
+                },
+                wgpu::Extent3d {
+                    width: w0,
+                    height: h0,
+                    depth_or_array_layers: 1,
+                },
+            );
+
+            if mip_level_count > 1 {
+                let mut cur_w = w0;
+                let mut cur_h = h0;
+                let mut prev: Vec<u8> = Vec::new();
+                for level in 1..mip_level_count {
+                    let src_slice = if level == 1 { bgra } else { prev.as_slice() };
+                    let (next_buf, nw, nh) = downsample_bgra_2x2(src_slice, cur_w, cur_h);
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture,
+                            mip_level: level,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        &next_buf,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(nw * 4),
+                            rows_per_image: Some(nh),
+                        },
+                        wgpu::Extent3d {
+                            width: nw,
+                            height: nh,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                    prev = next_buf;
+                    cur_w = nw;
+                    cur_h = nh;
+                }
+            }
+        };
+
+        if reuse_existing {
+            if let Some(existing) = self.images.get(&handle) {
+                write_all_mips(&existing.texture);
+            }
+            return;
+        }
+
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("ZeroImage Texture"),
             size: wgpu::Extent3d {
@@ -337,57 +434,7 @@ impl GpuRenderer {
             view_formats: &[],
         });
 
-        self.queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bgra,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w0 * 4),
-                rows_per_image: Some(h0),
-            },
-            wgpu::Extent3d {
-                width: w0,
-                height: h0,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        if mip_level_count > 1 {
-            let mut cur_w = w0;
-            let mut cur_h = h0;
-            let mut prev: Vec<u8> = Vec::new();
-            for level in 1..mip_level_count {
-                let src_slice = if level == 1 { bgra } else { prev.as_slice() };
-                let (next_buf, nw, nh) = downsample_bgra_2x2(src_slice, cur_w, cur_h);
-                self.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: level,
-                        origin: wgpu::Origin3d::ZERO,
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    &next_buf,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(nw * 4),
-                        rows_per_image: Some(nh),
-                    },
-                    wgpu::Extent3d {
-                        width: nw,
-                        height: nh,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                prev = next_buf;
-                cur_w = nw;
-                cur_h = nh;
-            }
-        }
+        write_all_mips(&texture);
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -408,8 +455,11 @@ impl GpuRenderer {
         self.images.insert(
             handle,
             GpuImage {
-                _texture: texture,
+                texture,
                 bind_group,
+                width: w0,
+                height: h0,
+                mip_level_count,
             },
         );
     }

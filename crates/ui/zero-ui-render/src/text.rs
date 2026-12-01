@@ -1,11 +1,12 @@
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{
-    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight,
+    Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SubpixelBin, SwashCache,
+    SwashContent, Weight,
 };
 use std::collections::HashMap;
 use zero_ui_core::{TextAlign, TextCmd, TextMeasurer, TextOverflow};
 
-pub const ATLAS_SIZE: u32 = 1024;
+pub const ATLAS_SIZE: u32 = 2048;
 const MAX_CACHE_ENTRIES: usize = 8_192;
 
 #[derive(Clone, Copy)]
@@ -13,6 +14,26 @@ struct ShapedGlyph {
     cache_key: CacheKey,
     x: i32,
     y: i32,
+}
+
+struct CachedEllipsis {
+    text: Box<str>,
+    font_bits: u32,
+    bold: bool,
+    mono: bool,
+    max_w_px: i32,
+    layout_slot: u64,
+}
+
+impl CachedEllipsis {
+    #[inline]
+    fn matches(&self, text: &str, font_bits: u32, bold: bool, mono: bool, max_w_px: i32) -> bool {
+        self.font_bits == font_bits
+            && self.bold == bold
+            && self.mono == mono
+            && self.max_w_px == max_w_px
+            && self.text.as_ref() == text
+    }
 }
 
 struct CachedTextLayout {
@@ -266,6 +287,8 @@ pub struct TextEngine {
     atlas: GlyphAtlas,
     scale_factor: f32,
     layouts: HashMap<u64, CachedTextLayout>,
+    ellipsis_cache: HashMap<u64, CachedEllipsis>,
+    scratch_buffer: Buffer,
     shape_calls: u64,
 }
 
@@ -277,10 +300,14 @@ impl Default for TextEngine {
 
 impl TextEngine {
     pub fn new() -> Self {
+        let mut atlas = GlyphAtlas::new();
+        let scratch_buffer = Buffer::new(&mut atlas.font_system, Metrics::new(14.0, 20.0));
         Self {
-            atlas: GlyphAtlas::new(),
+            atlas,
             scale_factor: 1.0,
             layouts: HashMap::with_capacity(1024),
+            ellipsis_cache: HashMap::with_capacity(512),
+            scratch_buffer,
             shape_calls: 0,
         }
     }
@@ -290,6 +317,7 @@ impl TextEngine {
         if clamped.to_bits() != self.scale_factor.to_bits() {
             self.scale_factor = clamped;
             self.layouts.clear();
+            self.ellipsis_cache.clear();
         }
     }
 
@@ -352,6 +380,7 @@ impl TextEngine {
     fn insert_layout(&mut self, hash: u64, entry: CachedTextLayout) -> u64 {
         if self.layouts.len() >= MAX_CACHE_ENTRIES {
             self.layouts.clear();
+            self.ellipsis_cache.clear();
         }
         let mut slot = hash;
         for _ in 0..8 {
@@ -363,6 +392,88 @@ impl TextEngine {
         }
         self.layouts.insert(hash, entry);
         hash
+    }
+
+    fn find_ellipsis_slot(
+        &self,
+        hash: u64,
+        text: &str,
+        font_bits: u32,
+        bold: bool,
+        mono: bool,
+        max_w_px: i32,
+    ) -> Option<u64> {
+        let mut slot = hash;
+        for _ in 0..4 {
+            match self.ellipsis_cache.get(&slot) {
+                Some(entry) if entry.matches(text, font_bits, bold, mono, max_w_px) => {
+                    if self.layouts.contains_key(&entry.layout_slot) {
+                        return Some(entry.layout_slot);
+                    }
+                    return None;
+                }
+                Some(_) => slot = slot.wrapping_add(1),
+                None => return None,
+            }
+        }
+        None
+    }
+
+    fn insert_ellipsis(&mut self, hash: u64, entry: CachedEllipsis) {
+        if self.ellipsis_cache.len() >= MAX_CACHE_ENTRIES {
+            self.ellipsis_cache.clear();
+        }
+        let mut slot = hash;
+        for _ in 0..4 {
+            if !self.ellipsis_cache.contains_key(&slot) {
+                self.ellipsis_cache.insert(slot, entry);
+                return;
+            }
+            slot = slot.wrapping_add(1);
+        }
+        self.ellipsis_cache.insert(hash, entry);
+    }
+
+    fn shape_into_scratch(
+        &mut self,
+        text: &str,
+        font_px: f32,
+        line_h: f32,
+        bold: bool,
+        mono: bool,
+        max_w_phys: Option<f32>,
+    ) {
+        self.scratch_buffer.set_metrics_and_size(
+            &mut self.atlas.font_system,
+            Metrics::new(font_px, line_h),
+            max_w_phys,
+            None,
+        );
+        let attrs = make_attrs(bold, mono);
+        let shaping = if text.is_ascii() {
+            Shaping::Basic
+        } else {
+            Shaping::Advanced
+        };
+        self.scratch_buffer
+            .set_text(&mut self.atlas.font_system, text, attrs, shaping);
+        self.scratch_buffer
+            .shape_until_scroll(&mut self.atlas.font_system, false);
+        if !text.is_ascii() && !self.atlas.system_fonts_loaded {
+            let has_missing_glyph = self
+                .scratch_buffer
+                .layout_runs()
+                .any(|run| run.glyphs.iter().any(|g| g.glyph_id == 0));
+            if has_missing_glyph {
+                self.atlas.font_system.db_mut().load_system_fonts();
+                self.atlas.system_fonts_loaded = true;
+                self.scratch_buffer
+                    .set_text(&mut self.atlas.font_system, text, attrs, shaping);
+                self.scratch_buffer
+                    .shape_until_scroll(&mut self.atlas.font_system, false);
+            }
+        }
+        self.shape_calls += 1;
     }
 
     /// Shapes once and caches both `(logical_w, logical_h)` and physical glyph offsets.
@@ -403,44 +514,29 @@ impl TextEngine {
             }
         }
 
-        let font_px = (font_size * scale).max(6.0);
+        // Integer physical font ppem engages crisp TrueType hinting without fractional blur.
+        let font_px = (font_size * scale).round().max(6.0);
         let line_h = (font_px * 1.35).ceil();
         let max_w_phys = max_width_logical.map(|w| w * scale);
-
-        let mut buffer = Buffer::new(&mut self.atlas.font_system, Metrics::new(font_px, line_h));
-        buffer.set_size(&mut self.atlas.font_system, max_w_phys, None);
-        let attrs = make_attrs(bold, mono);
-        let shaping = if text.is_ascii() {
-            Shaping::Basic
-        } else {
-            Shaping::Advanced
-        };
-        buffer.set_text(&mut self.atlas.font_system, text, attrs, shaping);
-        buffer.shape_until_scroll(&mut self.atlas.font_system, false);
-        if !text.is_ascii() && !self.atlas.system_fonts_loaded {
-            let has_missing_glyph = buffer
-                .layout_runs()
-                .any(|run| run.glyphs.iter().any(|g| g.glyph_id == 0));
-            if has_missing_glyph {
-                self.atlas.font_system.db_mut().load_system_fonts();
-                self.atlas.system_fonts_loaded = true;
-                buffer.set_text(&mut self.atlas.font_system, text, attrs, shaping);
-                buffer.shape_until_scroll(&mut self.atlas.font_system, false);
-            }
-        }
-        self.shape_calls += 1;
+        self.shape_into_scratch(text, font_px, line_h, bold, mono, max_w_phys);
 
         let mut phys_w = 0.0f32;
         let mut phys_h = 0.0f32;
         let mut run_count = 0usize;
         let mut glyphs = Vec::new();
 
-        for run in buffer.layout_runs() {
+        for run in self.scratch_buffer.layout_runs() {
             run_count += 1;
             phys_w = phys_w.max(run.line_w);
             phys_h = phys_h.max(run.line_top + run.line_height);
+            let line_y = run.line_y.round();
             for glyph in run.glyphs.iter() {
-                let physical = glyph.physical((0.0, run.line_y), 1.0);
+                let mut physical = glyph.physical((0.0, line_y), 1.0);
+                // Zero vertical subpixel binning keeps horizontal strokes sharp and cuts atlas entries 4x.
+                physical.cache_key.y_bin = SubpixelBin::Zero;
+                if scale >= 1.75 {
+                    physical.cache_key.x_bin = SubpixelBin::Zero;
+                }
                 glyphs.push(ShapedGlyph {
                     cache_key: physical.cache_key,
                     x: physical.x,
@@ -474,6 +570,23 @@ impl TextEngine {
         self.insert_layout(store_hash, entry)
     }
 
+    fn measure_scratch_width(
+        &mut self,
+        text: &str,
+        font_px: f32,
+        line_h: f32,
+        bold: bool,
+        mono: bool,
+    ) -> f32 {
+        self.shape_into_scratch(text, font_px, line_h, bold, mono, None);
+        let phys_w = self
+            .scratch_buffer
+            .layout_runs()
+            .map(|r| r.line_w)
+            .fold(0.0f32, f32::max);
+        (phys_w / self.scale_factor).ceil().max(1.0)
+    }
+
     pub fn layout_text_instances(
         &mut self,
         cmd: &TextCmd,
@@ -485,9 +598,16 @@ impl TextEngine {
         }
         self.set_scale_factor(scale_factor);
 
-        let mut truncated_buf: Option<String> = None;
-        let max_w_logical = if cmd.text_overflow == TextOverflow::Ellipsis {
-            if cmd.rect.w > 8.0 {
+        let scale = self.scale_factor;
+        let font_bits = cmd.font_size.to_bits();
+        let slot = if cmd.text_overflow == TextOverflow::Ellipsis && cmd.rect.w > 8.0 {
+            let max_w_px = (cmd.rect.w * scale).round() as i32;
+            let ell_hash = key_hash(&cmd.text, font_bits, cmd.bold, cmd.mono, max_w_px);
+            if let Some(cached_slot) =
+                self.find_ellipsis_slot(ell_hash, &cmd.text, font_bits, cmd.bold, cmd.mono, max_w_px)
+            {
+                cached_slot
+            } else {
                 let unlim_slot =
                     self.get_or_shape(&cmd.text, cmd.font_size, cmd.bold, cmd.mono, None);
                 let full_w = self
@@ -495,12 +615,16 @@ impl TextEngine {
                     .get(&unlim_slot)
                     .map(|c| c.logical_w)
                     .unwrap_or(0.0);
-                if full_w > cmd.rect.w + 0.5 {
+                let final_slot = if full_w <= cmd.rect.w + 0.5 {
+                    unlim_slot
+                } else {
+                    let font_px = (cmd.font_size * scale).round().max(6.0);
+                    let line_h = (font_px * 1.35).ceil();
                     let chars: Vec<(usize, char)> = cmd.text.char_indices().collect();
                     let mut lo = 0usize;
                     let mut hi = chars.len();
                     let mut best = 0usize;
-                    let mut probe = String::new();
+                    let mut probe = String::with_capacity(cmd.text.len() + 4);
                     while lo <= hi {
                         let mid = (lo + hi) / 2;
                         probe.clear();
@@ -510,9 +634,13 @@ impl TextEngine {
                             probe.push_str(&cmd.text);
                         }
                         probe.push('…');
-                        let s =
-                            self.get_or_shape(&probe, cmd.font_size, cmd.bold, cmd.mono, None);
-                        let pw = self.layouts.get(&s).map(|c| c.logical_w).unwrap_or(0.0);
+                        let pw = self.measure_scratch_width(
+                            &probe,
+                            font_px,
+                            line_h,
+                            cmd.bold,
+                            cmd.mono,
+                        );
                         if pw <= cmd.rect.w + 0.5 {
                             best = mid;
                             lo = mid + 1;
@@ -527,21 +655,31 @@ impl TextEngine {
                         probe.push_str(&cmd.text[..chars[best].0]);
                     }
                     probe.push('…');
-                    truncated_buf = Some(probe);
-                }
+                    self.get_or_shape(&probe, cmd.font_size, cmd.bold, cmd.mono, None)
+                };
+                self.insert_ellipsis(
+                    ell_hash,
+                    CachedEllipsis {
+                        text: cmd.text.as_str().into(),
+                        font_bits,
+                        bold: cmd.bold,
+                        mono: cmd.mono,
+                        max_w_px,
+                        layout_slot: final_slot,
+                    },
+                );
+                final_slot
             }
-            None
-        } else if cmd.rect.w > 1.0 {
-            Some(cmd.rect.w + 2.0)
         } else {
-            None
+            let max_w_logical = if cmd.text_overflow == TextOverflow::Ellipsis || cmd.rect.w <= 1.0
+            {
+                None
+            } else {
+                Some(cmd.rect.w + 2.0)
+            };
+            self.get_or_shape(&cmd.text, cmd.font_size, cmd.bold, cmd.mono, max_w_logical)
         };
 
-        let effective_text = truncated_buf.as_deref().unwrap_or(&cmd.text);
-        let slot =
-            self.get_or_shape(effective_text, cmd.font_size, cmd.bold, cmd.mono, max_w_logical);
-
-        let scale = self.scale_factor;
         let cached_w = self.layouts.get(&slot).map(|c| c.logical_w).unwrap_or(0.0);
         let align_dx = match cmd.text_align {
             TextAlign::Left => 0.0,
@@ -551,12 +689,21 @@ impl TextEngine {
         let ox = ((cmd.rect.x + align_dx) * scale).round() as i32;
         let oy = (cmd.rect.y * scale).round() as i32;
         let tint = cmd.color.to_array();
-        let clip_rect = [
-            cmd.clip_rect.x * scale,
-            cmd.clip_rect.y * scale,
-            cmd.clip_rect.w * scale,
-            cmd.clip_rect.h * scale,
-        ];
+        let clip_rect = if cmd.clip_radius > 0.01 {
+            [
+                (cmd.clip_rect.x * scale).round(),
+                (cmd.clip_rect.y * scale).round(),
+                (cmd.clip_rect.w * scale).round(),
+                (cmd.clip_rect.h * scale).round(),
+            ]
+        } else {
+            [
+                (cmd.clip_rect.x * scale).floor(),
+                (cmd.clip_rect.y * scale).floor(),
+                (cmd.clip_rect.w * scale).ceil(),
+                (cmd.clip_rect.h * scale).ceil(),
+            ]
+        };
 
         // Disjoint field borrows: &self.layouts and &mut self.atlas compile cleanly with zero inner HashMap probes.
         if let Some(cached) = self.layouts.get(&slot) {

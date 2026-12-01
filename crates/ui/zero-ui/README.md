@@ -9,7 +9,7 @@ Sovereign pure-Rust desktop UI framework built inside `ZeroRust` (`winit` + `wgp
 | Crate | Responsibility |
 | --- | --- |
 | [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox & Grid layout, Living Slate design tokens (`ZTheme`), `Tween`/`Spring` animations, compile-time `action_id`, overlay `.portal()`, viewport culling, reverse paint-order hit-testing |
-| [`zero-ui-render`](../zero-ui-render) | Layered instanced `wgpu` SDF rounded-rect (elevation shadows, per-side borders, rounded clip) + texture pipelines (rounded clip, mipmaps, channel isolation, checkerboard), cached `cosmic-text` measurement/align/ellipsis + 1024x1024 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
+| [`zero-ui-render`](../zero-ui-render) | Layered instanced `wgpu` SDF rounded-rect (pixel-edge snapped, elevation shadows, per-side borders, rounded clip) + image pipeline (mipmaps, in-place handle reuse, channel isolation, checkerboard) + dedicated Nearest-sampled crisp glyph pipeline (dual-polarity sRGB stem compensation), cached `cosmic-text` measurement/align/O(1) ellipsis + 2048x2048 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
 | [`zero-ui`](.) | Window & event loop runner (`run`, `run_with_options`, frameless chrome, `request_redraw_after`), pointer capture, AccessKit UIA, IME & clipboard, modular enterprise widget suite (`widgets/`), headless smoke-test driver (`run_headless_smoke_test`) |
 
 ---

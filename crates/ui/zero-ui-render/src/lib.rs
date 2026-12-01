@@ -1,7 +1,9 @@
 pub mod gpu;
 pub mod text;
 
-pub use gpu::{downsample_bgra_2x2, GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings};
+pub use gpu::{
+    downsample_bgra_2x2, snap_quad_rect, GpuInitTimings, GpuPreInit, GpuRenderer, RenderTimings,
+};
 pub use text::{DirtyAtlasSlice, TextEngine};
 
 #[cfg(test)]
@@ -284,5 +286,87 @@ mod tests {
         assert_eq!((nw, nh), (2, 2));
         assert_eq!(dst.len(), 16);
         assert_eq!(&dst[0..4], &[20, 60, 100, 200]);
+    }
+
+    #[test]
+    fn ellipsis_truncation_uses_o1_cache_without_polluting_layout_cache() {
+        let mut engine = TextEngine::new();
+        let cmd = TextCmd {
+            rect: Rect::new(0.0, 0.0, 90.0, 24.0),
+            text: "ZeroUI Enterprise Industrial Sensor Telemetry Row #1024".to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 13.0,
+            bold: false,
+            mono: false,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Ellipsis,
+            clip_rect: Rect::new(0.0, 0.0, 400.0, 100.0),
+            clip_radius: 0.0,
+        };
+
+        let mut out1 = Vec::new();
+        engine.layout_text_instances(&cmd, 1.0, &mut out1);
+        assert!(!out1.is_empty());
+        assert_eq!(
+            engine.cache_counts().0,
+            2,
+            "only full text and winning truncated string belong in layout cache"
+        );
+        let shapes_after_first = engine.shape_calls();
+
+        let mut out2 = Vec::new();
+        engine.layout_text_instances(&cmd, 1.0, &mut out2);
+        assert_eq!(out1.len(), out2.len());
+        assert_eq!(
+            engine.shape_calls(),
+            shapes_after_first,
+            "repeated ellipsis frame must hit O(1) ellipsis cache with zero shaping calls"
+        );
+    }
+
+    #[test]
+    fn snap_quad_rect_eliminates_subpixel_blur_and_preserves_thin_dividers() {
+        let r1 = Rect::new(10.3, 20.4, 99.4, 30.2);
+        let r2 = Rect::new(109.7, 20.4, 50.3, 30.2);
+        let s1 = snap_quad_rect(r1, 1.0);
+        let s2 = snap_quad_rect(r2, 1.0);
+        assert_eq!(s1, [10.0, 20.0, 100.0, 31.0]);
+        assert_eq!(s2, [110.0, 20.0, 50.0, 31.0]);
+        assert!((s1[0] + s1[2] - s2[0]).abs() < f32::EPSILON);
+
+        let div = snap_quad_rect(Rect::new(0.0, 12.2, 200.0, 0.4), 1.0);
+        assert_eq!(div[3], 1.0, "non-zero hairline divider must remain >= 1px");
+
+        assert_eq!(
+            snap_quad_rect(Rect::new(0.0, 0.0, 0.0, 0.0), 1.0),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn text_engine_integer_font_px_and_zero_y_bin_produce_pixel_aligned_glyphs() {
+        let mut engine = TextEngine::new();
+        let cmd = TextCmd {
+            rect: Rect::new(10.4, 20.6, 200.0, 24.0),
+            text: "Sharp 120Hz Grid Text".to_string(),
+            color: ZTheme::obsidian_dark().text_primary,
+            font_size: 13.4,
+            bold: true,
+            mono: false,
+            text_align: TextAlign::Left,
+            text_overflow: TextOverflow::Clip,
+            clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+            clip_radius: 0.0,
+        };
+
+        for scale in [1.0f32, 2.0f32] {
+            let mut out = Vec::new();
+            engine.layout_text_instances(&cmd, scale, &mut out);
+            assert!(!out.is_empty());
+            for inst in &out {
+                assert_eq!(inst.rect[0].fract(), 0.0, "glyph x must land on pixel grid");
+                assert_eq!(inst.rect[1].fract(), 0.0, "glyph y must land on pixel grid");
+            }
+        }
     }
 }

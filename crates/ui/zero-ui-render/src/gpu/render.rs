@@ -1,7 +1,8 @@
 use super::pipeline::{srgb_channel_to_linear, upload_instances, GlobalsUniform, QuadInstance};
 use super::GpuRenderer;
 use crate::text::{TexInstance, TextEngine, ATLAS_SIZE};
-use zero_ui_core::{Color, DrawList};
+use bytemuck::Zeroable;
+use zero_ui_core::{Color, DrawList, ImageHandle, Rect};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderTimings {
@@ -16,6 +17,32 @@ pub struct RenderTimings {
     pub atlas_uploaded: bool,
 }
 
+/// Snaps a logical rectangle to physical pixel boundaries while preserving non-zero hairlines.
+#[inline]
+pub fn snap_quad_rect(rect: Rect, scale: f32) -> [f32; 4] {
+    let x0 = (rect.x * scale).round();
+    let y0 = (rect.y * scale).round();
+    let x1 = ((rect.x + rect.w) * scale).round();
+    let y1 = ((rect.y + rect.h) * scale).round();
+    let mut w = (x1 - x0).max(0.0);
+    let mut h = (y1 - y0).max(0.0);
+    if rect.w > 0.0 && w < 1.0 {
+        w = 1.0;
+    }
+    if rect.h > 0.0 && h < 1.0 {
+        h = 1.0;
+    }
+    [x0, y0, w, h]
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BoundPipe {
+    None,
+    Quad,
+    Image,
+    Glyph,
+}
+
 /// Collects sorted unique `z_index` layers across quads, images, and texts.
 pub fn collect_sorted_layers(draw_list: &DrawList, out: &mut Vec<i16>) {
     out.clear();
@@ -24,6 +51,57 @@ pub fn collect_sorted_layers(draw_list: &DrawList, out: &mut Vec<i16>) {
     out.extend_from_slice(&draw_list.text_layers);
     out.sort_unstable();
     out.dedup();
+}
+
+#[inline]
+fn bucket_indices_by_layer(
+    layer_scratch: &[i16],
+    item_layers: &[i16],
+    expected_len: usize,
+    counts: &mut Vec<u32>,
+    offsets: &mut Vec<u32>,
+    out_order: &mut Vec<usize>,
+    out_ranges: &mut Vec<std::ops::Range<u32>>,
+) {
+    let num_layers = layer_scratch.len();
+    counts.clear();
+    counts.resize(num_layers, 0);
+
+    let has_exact_layers = item_layers.len() == expected_len;
+    if has_exact_layers {
+        for &lz in item_layers {
+            if let Ok(li) = layer_scratch.binary_search(&lz) {
+                counts[li] += 1;
+            }
+        }
+    } else if let Ok(li) = layer_scratch.binary_search(&0) {
+        counts[li] = expected_len as u32;
+    }
+
+    offsets.clear();
+    out_ranges.clear();
+    let mut cursor = 0u32;
+    for &cnt in counts.iter() {
+        offsets.push(cursor);
+        out_ranges.push(cursor..(cursor + cnt));
+        cursor += cnt;
+    }
+    out_order.resize(cursor as usize, 0);
+
+    if has_exact_layers {
+        for (idx, &lz) in item_layers.iter().enumerate() {
+            if let Ok(li) = layer_scratch.binary_search(&lz) {
+                let dst = offsets[li] as usize;
+                offsets[li] += 1;
+                out_order[dst] = idx;
+            }
+        }
+    } else if let Ok(li) = layer_scratch.binary_search(&0) {
+        let start = offsets[li] as usize;
+        for idx in 0..expected_len {
+            out_order[start + idx] = idx;
+        }
+    }
 }
 
 impl GpuRenderer {
@@ -62,39 +140,56 @@ impl GpuRenderer {
 
         let t_quad = std::time::Instant::now();
         let scale = scale_factor.max(0.5);
-        self.queue.write_buffer(
-            &self.globals_buffer,
-            0,
-            bytemuck::bytes_of(&GlobalsUniform {
-                screen_size: [self.config.width as f32, self.config.height as f32],
-                is_srgb: u32::from(self.config.format.is_srgb()),
-                _pad: 0,
-            }),
-        );
+        let is_srgb = u32::from(self.config.format.is_srgb());
+        let globals_key = (self.config.width, self.config.height, is_srgb);
+        if self.last_globals != Some(globals_key) {
+            self.queue.write_buffer(
+                &self.globals_buffer,
+                0,
+                bytemuck::bytes_of(&GlobalsUniform {
+                    screen_size: [self.config.width as f32, self.config.height as f32],
+                    is_srgb,
+                    _pad: 0,
+                }),
+            );
+            self.last_globals = Some(globals_key);
+        }
 
         self.quad_scratch.clear();
         self.quad_ranges.clear();
         self.text_ranges.clear();
+        self.image_ranges.clear();
 
         let make_quad = |q: &zero_ui_core::QuadCmd| {
-            let p2 = if q.border_width > 0.0 {
+            let is_shadow = q.border_width <= 0.0 && q.shadow_blur > 0.01;
+            let rect = if is_shadow {
+                [
+                    q.rect.x * scale,
+                    q.rect.y * scale,
+                    q.rect.w * scale,
+                    q.rect.h * scale,
+                ]
+            } else {
+                snap_quad_rect(q.rect, scale)
+            };
+            let border_w = if q.border_width > 0.0 {
+                (q.border_width * scale).round().max(1.0)
+            } else {
+                0.0
+            };
+            let p2 = if border_w > 0.0 {
                 q.border_sides as f32
             } else {
                 q.shadow_blur * scale
             };
             QuadInstance {
-                rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
+                rect,
                 bg_color: q.bg_color.to_array(),
                 border_color: q.border_color.to_array(),
-                clip_rect: [
-                    q.clip_rect.x * scale,
-                    q.clip_rect.y * scale,
-                    q.clip_rect.w * scale,
-                    q.clip_rect.h * scale,
-                ],
+                clip_rect: snap_quad_rect(q.clip_rect, scale),
                 params: [
                     q.corner_radius * scale,
-                    q.border_width * scale,
+                    border_w,
                     p2,
                     q.clip_radius * scale,
                 ],
@@ -107,16 +202,28 @@ impl GpuRenderer {
 
         if layered {
             collect_sorted_layers(draw_list, &mut self.layer_scratch);
-            for &layer_z in &self.layer_scratch {
-                let start = self.quad_scratch.len() as u32;
-                for (q, &qz) in draw_list.quads.iter().zip(draw_list.quad_layers.iter()) {
-                    if qz == layer_z {
-                        self.quad_scratch.push(make_quad(q));
-                    }
+            let num_layers = self.layer_scratch.len();
+            self.bucket_counts.clear();
+            self.bucket_counts.resize(num_layers, 0);
+            for &qz in &draw_list.quad_layers {
+                if let Ok(li) = self.layer_scratch.binary_search(&qz) {
+                    self.bucket_counts[li] += 1;
                 }
-                let end = self.quad_scratch.len() as u32;
-                if end > start {
-                    self.quad_ranges.push((layer_z, start..end));
+            }
+            self.bucket_offsets.clear();
+            let mut cursor = 0u32;
+            for &cnt in &self.bucket_counts {
+                self.bucket_offsets.push(cursor);
+                self.quad_ranges.push(cursor..(cursor + cnt));
+                cursor += cnt;
+            }
+            self.quad_scratch
+                .resize(cursor as usize, QuadInstance::zeroed());
+            for (q, &qz) in draw_list.quads.iter().zip(draw_list.quad_layers.iter()) {
+                if let Ok(li) = self.layer_scratch.binary_search(&qz) {
+                    let dst = self.bucket_offsets[li] as usize;
+                    self.bucket_offsets[li] += 1;
+                    self.quad_scratch[dst] = make_quad(q);
                 }
             }
         } else {
@@ -125,45 +232,59 @@ impl GpuRenderer {
 
         self.wire_scratch.clear();
         self.wire_scratch.extend(draw_list.wireframes.iter().map(|q| QuadInstance {
-            rect: [q.rect.x * scale, q.rect.y * scale, q.rect.w * scale, q.rect.h * scale],
+            rect: snap_quad_rect(q.rect, scale),
             bg_color: q.bg_color.to_array(),
             border_color: q.border_color.to_array(),
-            clip_rect: [
-                q.clip_rect.x * scale,
-                q.clip_rect.y * scale,
-                q.clip_rect.w * scale,
-                q.clip_rect.h * scale,
-            ],
+            clip_rect: snap_quad_rect(q.clip_rect, scale),
             params: [0.0, 1.0, 15.0, 0.0],
         }));
         timings.quad_count = self.quad_scratch.len();
         timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;
 
         let t_text = std::time::Instant::now();
-        for _attempt in 0..2 {
-            text_engine.begin_text_pass();
-            self.text_scratch.clear();
-            self.text_ranges.clear();
-            if layered {
-                for &layer_z in &self.layer_scratch {
+        if layered {
+            let mut tmp_ranges = std::mem::take(&mut self.image_ranges);
+            bucket_indices_by_layer(
+                &self.layer_scratch,
+                &draw_list.text_layers,
+                draw_list.texts.len(),
+                &mut self.bucket_counts,
+                &mut self.bucket_offsets,
+                &mut self.text_order,
+                &mut tmp_ranges,
+            );
+            for _attempt in 0..2 {
+                text_engine.begin_text_pass();
+                self.text_scratch.clear();
+                self.text_ranges.clear();
+                for ord_range in &tmp_ranges {
                     let start = self.text_scratch.len() as u32;
-                    for (t, &tz) in draw_list.texts.iter().zip(draw_list.text_layers.iter()) {
-                        if tz == layer_z {
-                            text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
-                        }
+                    for &ti in &self.text_order[ord_range.start as usize..ord_range.end as usize] {
+                        text_engine.layout_text_instances(
+                            &draw_list.texts[ti],
+                            scale,
+                            &mut self.text_scratch,
+                        );
                     }
                     let end = self.text_scratch.len() as u32;
-                    if end > start {
-                        self.text_ranges.push((layer_z, start..end));
-                    }
+                    self.text_ranges.push(start..end);
                 }
-            } else {
+                if !text_engine.take_atlas_reset() {
+                    break;
+                }
+            }
+            tmp_ranges.clear();
+            self.image_ranges = tmp_ranges;
+        } else {
+            for _attempt in 0..2 {
+                text_engine.begin_text_pass();
+                self.text_scratch.clear();
                 for t in &draw_list.texts {
                     text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
                 }
-            }
-            if !text_engine.take_atlas_reset() {
-                break;
+                if !text_engine.take_atlas_reset() {
+                    break;
+                }
             }
         }
         timings.text_instance_count = self.text_scratch.len();
@@ -221,33 +342,60 @@ impl GpuRenderer {
             &self.text_scratch,
         );
 
+        let make_image = |img: &zero_ui_core::ImageCmd| TexInstance {
+            rect: [
+                img.rect.x * scale,
+                img.rect.y * scale,
+                img.rect.w * scale,
+                img.rect.h * scale,
+            ],
+            uv_rect: img.uv_rect,
+            tint: img.tint.to_array(),
+            clip_rect: [
+                img.clip_rect.x * scale,
+                img.clip_rect.y * scale,
+                img.clip_rect.w * scale,
+                img.clip_rect.h * scale,
+            ],
+            mode: img.transform_flags & !1u32,
+            tex_size: img.tex_size,
+            clip_radius: img.clip_radius * scale,
+        };
+
         self.image_scratch.clear();
         self.image_meta.clear();
-        for (i, img) in draw_list.images.iter().enumerate() {
-            if !self.images.contains_key(&img.handle) {
-                continue;
+        if layered {
+            let mut img_ord_ranges = Vec::new();
+            bucket_indices_by_layer(
+                &self.layer_scratch,
+                &draw_list.image_layers,
+                draw_list.images.len(),
+                &mut self.bucket_counts,
+                &mut self.bucket_offsets,
+                &mut self.image_order,
+                &mut img_ord_ranges,
+            );
+            for ord_range in &img_ord_ranges {
+                let start = self.image_scratch.len() as u32;
+                for &ii in &self.image_order[ord_range.start as usize..ord_range.end as usize] {
+                    let img = &draw_list.images[ii];
+                    if !self.images.contains_key(&img.handle) {
+                        continue;
+                    }
+                    self.image_scratch.push(make_image(img));
+                    self.image_meta.push(img.handle);
+                }
+                let end = self.image_scratch.len() as u32;
+                self.image_ranges.push(start..end);
             }
-            let layer_z = draw_list.image_layers.get(i).copied().unwrap_or(0);
-            self.image_scratch.push(TexInstance {
-                rect: [
-                    img.rect.x * scale,
-                    img.rect.y * scale,
-                    img.rect.w * scale,
-                    img.rect.h * scale,
-                ],
-                uv_rect: img.uv_rect,
-                tint: img.tint.to_array(),
-                clip_rect: [
-                    img.clip_rect.x * scale,
-                    img.clip_rect.y * scale,
-                    img.clip_rect.w * scale,
-                    img.clip_rect.h * scale,
-                ],
-                mode: img.transform_flags & !1u32,
-                tex_size: img.tex_size,
-                clip_radius: img.clip_radius * scale,
-            });
-            self.image_meta.push((img.handle, layer_z));
+        } else {
+            for img in &draw_list.images {
+                if !self.images.contains_key(&img.handle) {
+                    continue;
+                }
+                self.image_scratch.push(make_image(img));
+                self.image_meta.push(img.handle);
+            }
         }
         let has_images = upload_instances(
             &self.device,
@@ -293,46 +441,83 @@ impl GpuRenderer {
                 occlusion_query_set: None,
             });
 
+            pass.set_bind_group(0, &self.globals_bind_group, &[]);
+            let mut pipe = BoundPipe::None;
+
+            let draw_image_range = |pass: &mut wgpu::RenderPass<'_>,
+                                    pipe: &mut BoundPipe,
+                                    vb: &wgpu::Buffer,
+                                    range: std::ops::Range<u32>,
+                                    image_meta: &[ImageHandle],
+                                    images: &std::collections::HashMap<
+                ImageHandle,
+                super::GpuImage,
+            >,
+                                    tex_pipeline: &wgpu::RenderPipeline| {
+                let mut i = range.start as usize;
+                let end = range.end as usize;
+                while i < end {
+                    let handle = image_meta[i];
+                    let mut run_end = i + 1;
+                    while run_end < end && image_meta[run_end] == handle {
+                        run_end += 1;
+                    }
+                    if let Some(gpu_img) = images.get(&handle) {
+                        if *pipe != BoundPipe::Image {
+                            pass.set_pipeline(tex_pipeline);
+                            pass.set_vertex_buffer(0, vb.slice(..));
+                            *pipe = BoundPipe::Image;
+                        }
+                        pass.set_bind_group(1, &gpu_img.bind_group, &[]);
+                        pass.draw(0..6, (i as u32)..(run_end as u32));
+                    }
+                    i = run_end;
+                }
+            };
+
             if layered {
-                for &layer_z in &self.layer_scratch {
+                let num_layers = self.layer_scratch.len();
+                for li in 0..num_layers {
                     if has_quads {
-                        if let Some((ref vb, _)) = self.quad_vb {
-                            for (rz, range) in &self.quad_ranges {
-                                if *rz == layer_z {
+                        let range = &self.quad_ranges[li];
+                        if !range.is_empty() {
+                            if let Some((ref vb, _)) = self.quad_vb {
+                                if pipe != BoundPipe::Quad {
                                     pass.set_pipeline(&self.quad_pipeline);
-                                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
                                     pass.set_vertex_buffer(0, vb.slice(..));
-                                    pass.draw(0..6, range.clone());
+                                    pipe = BoundPipe::Quad;
                                 }
+                                pass.draw(0..6, range.clone());
                             }
                         }
                     }
                     if has_images {
-                        if let Some((ref vb, _)) = self.image_vb {
-                            for (idx, (handle, iz)) in self.image_meta.iter().enumerate() {
-                                if *iz == layer_z {
-                                    if let Some(gpu_img) = self.images.get(handle) {
-                                        let i = idx as u32;
-                                        pass.set_pipeline(&self.tex_pipeline);
-                                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                                        pass.set_bind_group(1, &gpu_img.bind_group, &[]);
-                                        pass.set_vertex_buffer(0, vb.slice(..));
-                                        pass.draw(0..6, i..(i + 1));
-                                    }
-                                }
+                        let range = self.image_ranges[li].clone();
+                        if !range.is_empty() {
+                            if let Some((ref vb, _)) = self.image_vb {
+                                draw_image_range(
+                                    &mut pass,
+                                    &mut pipe,
+                                    vb,
+                                    range,
+                                    &self.image_meta,
+                                    &self.images,
+                                    &self.tex_pipeline,
+                                );
                             }
                         }
                     }
                     if has_texts {
-                        if let Some((ref vb, _)) = self.text_vb {
-                            for (rz, range) in &self.text_ranges {
-                                if *rz == layer_z {
-                                    pass.set_pipeline(&self.tex_pipeline);
-                                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        let range = &self.text_ranges[li];
+                        if !range.is_empty() {
+                            if let Some((ref vb, _)) = self.text_vb {
+                                if pipe != BoundPipe::Glyph {
+                                    pass.set_pipeline(&self.glyph_pipeline);
                                     pass.set_bind_group(1, &self.atlas_bind_group, &[]);
                                     pass.set_vertex_buffer(0, vb.slice(..));
-                                    pass.draw(0..6, range.clone());
+                                    pipe = BoundPipe::Glyph;
                                 }
+                                pass.draw(0..6, range.clone());
                             }
                         }
                     }
@@ -341,33 +526,32 @@ impl GpuRenderer {
                 if has_quads {
                     if let Some((ref vb, _)) = self.quad_vb {
                         pass.set_pipeline(&self.quad_pipeline);
-                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
                         pass.set_vertex_buffer(0, vb.slice(..));
+                        pipe = BoundPipe::Quad;
                         pass.draw(0..6, 0..self.quad_scratch.len() as u32);
                     }
                 }
 
                 if has_images {
                     if let Some((ref vb, _)) = self.image_vb {
-                        for (idx, (handle, _)) in self.image_meta.iter().enumerate() {
-                            if let Some(gpu_img) = self.images.get(handle) {
-                                let i = idx as u32;
-                                pass.set_pipeline(&self.tex_pipeline);
-                                pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                                pass.set_bind_group(1, &gpu_img.bind_group, &[]);
-                                pass.set_vertex_buffer(0, vb.slice(..));
-                                pass.draw(0..6, i..(i + 1));
-                            }
-                        }
+                        draw_image_range(
+                            &mut pass,
+                            &mut pipe,
+                            vb,
+                            0..(self.image_meta.len() as u32),
+                            &self.image_meta,
+                            &self.images,
+                            &self.tex_pipeline,
+                        );
                     }
                 }
 
                 if has_texts {
                     if let Some((ref vb, _)) = self.text_vb {
-                        pass.set_pipeline(&self.tex_pipeline);
-                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                        pass.set_pipeline(&self.glyph_pipeline);
                         pass.set_bind_group(1, &self.atlas_bind_group, &[]);
                         pass.set_vertex_buffer(0, vb.slice(..));
+                        pipe = BoundPipe::Glyph;
                         pass.draw(0..6, 0..self.text_scratch.len() as u32);
                     }
                 }
@@ -375,9 +559,10 @@ impl GpuRenderer {
 
             if has_wires {
                 if let Some((ref vb, _)) = self.wire_vb {
-                    pass.set_pipeline(&self.quad_pipeline);
-                    pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                    pass.set_vertex_buffer(0, vb.slice(..));
+                    if pipe != BoundPipe::Quad {
+                        pass.set_pipeline(&self.quad_pipeline);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                    }
                     pass.draw(0..6, 0..self.wire_scratch.len() as u32);
                 }
             }

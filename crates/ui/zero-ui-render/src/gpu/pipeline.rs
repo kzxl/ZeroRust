@@ -24,6 +24,7 @@ pub struct PipelineBundle {
     pub tex_bind_group_layout: wgpu::BindGroupLayout,
     pub quad_pipeline: wgpu::RenderPipeline,
     pub tex_pipeline: wgpu::RenderPipeline,
+    pub glyph_pipeline: wgpu::RenderPipeline,
 }
 
 #[inline]
@@ -206,10 +207,69 @@ pub fn create_pipelines_with_cache(
         cache,
     });
 
+    let glyph_attrs = [
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: std::mem::offset_of!(TexInstance, rect) as wgpu::BufferAddress,
+            shader_location: 0,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: std::mem::offset_of!(TexInstance, uv_rect) as wgpu::BufferAddress,
+            shader_location: 1,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: std::mem::offset_of!(TexInstance, tint) as wgpu::BufferAddress,
+            shader_location: 2,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x4,
+            offset: std::mem::offset_of!(TexInstance, clip_rect) as wgpu::BufferAddress,
+            shader_location: 3,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: std::mem::offset_of!(TexInstance, clip_radius) as wgpu::BufferAddress,
+            shader_location: 6,
+        },
+    ];
+
+    let glyph_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ZeroUI Crisp Glyph Pipeline"),
+        layout: Some(&tex_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_glyph"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<TexInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &glyph_attrs,
+            }],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_glyph"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache,
+    });
+
     PipelineBundle {
         globals_bgl,
         tex_bind_group_layout,
         quad_pipeline,
         tex_pipeline,
+        glyph_pipeline,
     }
 }
