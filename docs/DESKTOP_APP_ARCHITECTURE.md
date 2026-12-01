@@ -121,7 +121,7 @@ Rust lacks a stable Rust-level ABI and relies on LTO + monomorphization, so libr
 | --- | --- | --- |
 | **Static Single Binary** *(Default)* | One optimized `.exe` (~5–9 MB depending on enabled codecs) | Standalone desktop applications (`ZView`). Smallest total disk footprint, zero DLL hell, full cross-crate LTO dead-code elimination. |
 | **Shared Rust `dylib`** (`zero_runtime.dll`) | Small per-app `.exe` (~0.5–1 MB) + shared workspace `.dll` | **ZeroSuite** multi-app installations shipped together in one folder and always compiled from the **same workspace + exact `rustc` version**. Never use `dylib` for a single standalone app (increases total size). |
-| **Core `.exe` + C-ABI Plugin `.dll`** (`cdylib`, `#[repr(C)]`) | Slim `.exe` + lazy-loaded codec/plugin `.dll`s (`LoadLibrary`, matching `zero-image-ffi`) | Heavy optional format decoders (`RAW`, `JXL`, `EXR`, `SVG`) or cross-language `.NET`/C++ extension seams needing independent updates or stable ABI boundaries. |
+| **Core `.exe` + C-ABI Plugin `.dll`/`.zext`** (`cdylib`, `#[repr(C)]`) | Slim `.exe` (`6.48 MB` Core) + lazy-loaded `ZEXT v1` plugin packages (`manifest.json` + `bin/<os>-<arch>/`) via [`zero-ext-abi`](../crates/industrial/zero-ext-abi) | Heavy optional format decoders (`RAW`, `JXL`, `EXR`, `SVG`), filters (`zero-photo`), or cross-language `.NET`/C++ extension seams conforming to [`EXTENSION_STANDARD.md`](EXTENSION_STANDARD.md). |
 
 ---
 

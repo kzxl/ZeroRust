@@ -15,6 +15,7 @@ members = [
     "crates/industrial/zero-modbus",
     "crates/industrial/zero-dds",
     "crates/industrial/zero-ipc",
+    "crates/industrial/zero-ext-abi",
     "crates/industrial/zero-d4",
 
     # Networking, System, Hosting & Remote Streaming
@@ -63,6 +64,7 @@ default-members = [
     "crates/industrial/zero-modbus",
     "crates/industrial/zero-dds",
     "crates/industrial/zero-ipc",
+    "crates/industrial/zero-ext-abi",
     "crates/industrial/zero-d4",
     "crates/net/zero-sys",
     "crates/net/zero-fastcgi",
@@ -97,6 +99,7 @@ categories = ["embedded", "gui", "multimedia::images", "network-programming", "s
 
 [workspace.dependencies]
 zero-core = { path = "crates/industrial/zero-core", default-features = false }
+zero-ext-abi = { path = "crates/industrial/zero-ext-abi", default-features = false }
 zero-concurrency = { path = "crates/industrial/zero-concurrency", default-features = false }
 zero-bus = { path = "crates/industrial/zero-bus", default-features = false }
 zero-motion = { path = "crates/industrial/zero-motion", default-features = false }

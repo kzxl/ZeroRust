@@ -2,7 +2,7 @@
 
 > **Sovereign Multi-Domain Rust Foundation for [ZeroUniverse](https://github.com/kzxl/ZeroPlatform): Hard Real-Time Industrial & Robotics Control, Edge Networking, SIMD/AI Compute, Multi-Format Imaging, and ZeroUI GPU Desktop Framework.**
 
-[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2036%20Crates-0284c7.svg)](Cargo.toml)
+[![Domains](https://img.shields.io/badge/Workspace-5%20Domains%20%E2%80%A2%2037%20Crates-0284c7.svg)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![no_std](https://img.shields.io/badge/no__std-compatible-success.svg)](crates/industrial/zero-core)
 
@@ -15,35 +15,35 @@
 ```text
                 ┌────────────────────────────────────────────────────────────┐
                 │            ZeroPlatform (.NET) & ZeroApps                  │
-                │   ZView (.NET + FFI)  •  ZGate  •  ZPanl  •  SCADA / HMI   │
+                │   ZView (Pure Rust)  •  ZGate  •  ZPanl  •  SCADA / HMI    │
                 └─────────────────────────────▲──────────────────────────────┘
-                                              │ zero-ipc / C-ABI FFI / path deps
+                                              │ zero-ipc / ZEXT C-ABI / path deps
                                               ▼
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐
-│                                 ZeroRust (5 Domains · 36 Crates)                         │
+│                                 ZeroRust (5 Domains · 37 Crates)                         │
 ├───────────────────────────┬───────────────────────────┬──────────────────────────────────┤
-│   crates/industrial (13)  │      crates/net (10)      │       crates/compute (5)         │
+│   crates/industrial (14)  │      crates/net (10)      │       crates/compute (5)         │
 │ • zero-core / concurrency │ • zero-gateway (L7 proxy) │ • zero-simd (AVX2/NEON kernels)  │
 │ • zero-bus / ethercat     │ • zero-sys / caddy / vfs  │ • zero-compute / compute-ffi     │
 │ • zero-motion / dynamics  │ • zero-fastcgi            │ • zero-tensor (GEMM/FlashAttn)   │
 │ • zero-plc / hal / dsp    │ • zero-capture / codec    │ • zero-tinyai (Int8 Edge AI)     │
 │ • zero-modbus / dds / ipc │ • zero-input / tunnel     │                                  │
-│ • zero-d4 (Canon DryOS)   │ • zero-zconn (Remote HMI) │                                  │
+│ • zero-ext-abi / zero-d4  │ • zero-zconn (Remote HMI) │                                  │
 ├───────────────────────────┴───────────────────────────┴──────────────────────────────────┤
 │            crates/media (5)            │                crates/ui (3)                    │
-│ • zero-image (36+ formats + RAW/EXIF)  │ • zero-ui-core (taffy + ZTheme + Canvas/Hit)    │
+│ • zero-image (modular formats/SIMD)    │ • zero-ui-core (taffy + ZTheme + Canvas/Hit)    │
 │ • zero-image-ffi (`zero_image.dll`)    │ • zero-ui-render (4-pipeline wgpu + glyph/SDF)  │
 │ • zero-photo / graphics-ffi / vision   │ • zero-ui (45+ controls + Vector Canvas + Grid) │
 └────────────────────────────────────────┴─────────────────────────────────────────────────┘
 ```
 
-> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **34 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
+> **Headless by default**: `default-members` in [`Cargo.toml`](Cargo.toml) includes all **35 headless crates**; build or run desktop UI targets explicitly via `-p zero-ui` (avoiding GUI system dependencies on headless Linux servers).
 
 ---
 
-## 📦 Crates Overview (36 Crates)
+## 📦 Crates Overview (37 Crates)
 
-### 1. Industrial, Robotics & Embedded Control (`crates/industrial/` — 13 crates)
+### 1. Industrial, Robotics & Embedded Control (`crates/industrial/` — 14 crates)
 
 | Crate | Capabilities | Target Environments |
 | :--- | :--- | :--- |
@@ -59,6 +59,7 @@
 | **[`zero-modbus`](crates/industrial/zero-modbus)** | Modbus RTU (RS485) & Modbus TCP engine, zero-alloc PDU parsing, fast CRC16 | PLCs, Remote I/O, Inverters, Meters |
 | **[`zero-dds`](crates/industrial/zero-dds)** | Zero-alloc OMG CDR serializer, ROS 2 messages (`Twist`, `Imu`), Micro-XRCE-DDS client | AMR/AGV mobile robotics, ROS 2 |
 | **[`zero-ipc`](crates/industrial/zero-ipc)** | 64B-aligned Shared Memory IPC ring-buffer bridge to ZeroPlatform (.NET) | Cross-process Windows FileMapping / POSIX SHM |
+| **[`zero-ext-abi`](crates/industrial/zero-ext-abi)** | Stable C-ABI VTable contract, panic firewall (`ZEXT_ERR_PANIC`), `manifest.json` parser & lazy OS-aware loader ([`EXTENSION_STANDARD.md`](docs/EXTENSION_STANDARD.md)) | Lean core `ZeroApps` + native/FFI extension plugins |
 | **[`zero-d4`](crates/industrial/zero-d4)** | HAL and DryOS RTOS bindings for Canon DIGIC 4 / 5D Mark II | Embedded camera firmware research |
 
 ### 2. Networking, Hosting & Remote Streaming (`crates/net/` — 10 crates)
@@ -326,7 +327,7 @@ See [`crates/ui/zero-ui/README.md`](crates/ui/zero-ui/README.md) for the complet
 2. **`#![no_std]` First**: Fundamental algorithms and data structures run on bare-metal microcontrollers without operating system overhead.
 3. **Safety & Zero Panic**: Rigorous error modeling via explicit Rust `Result<T, E>`.
 4. **Symbiosis with ZeroUniverse**: Operates directly in tandem with `ZeroPlatform`'s high-level orchestrator.
-5. **Canonical Desktop App Standard (`ZeroApps`)**: All pure-Rust desktop apps built on `ZeroUI` follow [`docs/DESKTOP_APP_ARCHITECTURE.md`](docs/DESKTOP_APP_ARCHITECTURE.md) (4-layer MVU, algebraic state, panic-free lints, and lean release packaging).
+5. **Canonical Desktop App Standard (`ZeroApps`)**: All pure-Rust desktop apps built on `ZeroUI` follow [`docs/DESKTOP_APP_ARCHITECTURE.md`](docs/DESKTOP_APP_ARCHITECTURE.md) (4-layer MVU, algebraic state, panic-free lints, and lean release packaging) and [`docs/EXTENSION_STANDARD.md`](docs/EXTENSION_STANDARD.md) for lazy `ZEXT v1` native C-ABI plugins.
 
 ---
 
