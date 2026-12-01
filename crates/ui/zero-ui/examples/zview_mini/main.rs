@@ -105,6 +105,7 @@ impl ZApplication for ZViewMiniApp {
             | AppEvent::ImePreedit { .. }
             | AppEvent::ImeCommit(_)
             | AppEvent::FrameRendered { .. }
+            | AppEvent::MouseMove { .. }
             | AppEvent::Wake => {}
         }
     }

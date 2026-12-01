@@ -45,7 +45,8 @@ pub struct TexInstance {
     pub tint: [f32; 4],
     pub clip_rect: [f32; 4],
     pub mode: u32,
-    pub _pad: [u32; 3],
+    pub tex_size: [u32; 2],
+    pub _pad: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -475,7 +476,8 @@ impl TextEngine {
                         tint,
                         clip_rect,
                         mode: 1,
-                        _pad: [0; 3],
+                        tex_size: [0, 0],
+                        _pad: 0,
                     });
                 }
             }

@@ -12,6 +12,60 @@ pub enum ImageFit {
     Cover,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ImageTransform {
+    pub quarter_turns: u8,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    pub nearest: bool,
+    pub pixel_grid: bool,
+}
+
+impl ImageTransform {
+    #[inline]
+    pub fn rotate_cw(&mut self) {
+        self.quarter_turns = (self.quarter_turns + 1) & 3;
+    }
+
+    #[inline]
+    pub fn rotate_ccw(&mut self) {
+        self.quarter_turns = (self.quarter_turns + 3) & 3;
+    }
+
+    #[inline]
+    pub fn toggle_flip_h(&mut self) {
+        self.flip_h = !self.flip_h;
+    }
+
+    #[inline]
+    pub fn toggle_flip_v(&mut self) {
+        self.flip_v = !self.flip_v;
+    }
+
+    #[inline]
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    #[inline]
+    pub const fn effective_size(&self, size: (u32, u32)) -> (u32, u32) {
+        if (self.quarter_turns & 1) == 1 {
+            (size.1, size.0)
+        } else {
+            size
+        }
+    }
+
+    #[inline]
+    pub const fn to_shader_flags(&self) -> u32 {
+        ((self.quarter_turns as u32 & 3) << 1)
+            | ((self.flip_h as u32) << 3)
+            | ((self.flip_v as u32) << 4)
+            | ((self.nearest as u32) << 5)
+            | ((self.pixel_grid as u32) << 6)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum ElementKind {
     Container,
@@ -22,6 +76,7 @@ pub enum ElementKind {
         zoom: f32,
         pan: (f32, f32),
         img_size: (u32, u32),
+        transform: ImageTransform,
     },
     MemoReuse(u64),
 }
@@ -237,6 +292,17 @@ impl Element {
         self
     }
 
+    pub fn image_transform(mut self, transform: ImageTransform) -> Self {
+        if let ElementKind::Image {
+            transform: ref mut t,
+            ..
+        } = self.kind
+        {
+            *t = transform;
+        }
+        self
+    }
+
     pub fn child(mut self, child: Element) -> Self {
         self.children.push(child);
         self
@@ -392,5 +458,6 @@ pub fn image_el(handle: ImageHandle, img_w: u32, img_h: u32) -> Element {
         zoom: 1.0,
         pan: (0.0, 0.0),
         img_size: (img_w, img_h),
+        transform: ImageTransform::default(),
     })
 }

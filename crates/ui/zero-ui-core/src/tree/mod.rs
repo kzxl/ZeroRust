@@ -337,6 +337,7 @@ impl UiTree {
                         zoom,
                         pan,
                         img_size,
+                        transform,
                     },
                     ElementKind::Image {
                         handle: nh,
@@ -344,6 +345,7 @@ impl UiTree {
                         zoom: nz,
                         pan: np,
                         img_size: ns,
+                        transform: nt,
                     },
                 ) => {
                     *handle = nh;
@@ -351,6 +353,7 @@ impl UiTree {
                     *zoom = nz;
                     *pan = np;
                     *img_size = ns;
+                    *transform = nt;
                 }
                 (ElementKind::Container, ElementKind::Container) => {}
                 (old_kind, new_kind) => {

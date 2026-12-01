@@ -76,6 +76,8 @@ pub struct ImageCmd {
     pub tint: Color,
     pub uv_rect: [f32; 4],
     pub clip_rect: Rect,
+    pub transform_flags: u32,
+    pub tex_size: [u32; 2],
 }
 
 #[derive(Debug, Default)]

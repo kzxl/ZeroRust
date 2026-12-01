@@ -9,7 +9,7 @@ pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
     box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, Element,
-    ElementKind, ImageFit,
+    ElementKind, ImageFit, ImageTransform,
 };
 pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style};
 pub use theme::{Color, ZTheme};

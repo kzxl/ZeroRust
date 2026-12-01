@@ -116,7 +116,8 @@ struct TexIn {
     @location(1) uv_rect: vec4<f32>,
     @location(2) tint: vec4<f32>,
     @location(3) clip_rect: vec4<f32>,
-    @location(4) mode: u32, // 0 = image texture, 1 = glyph atlas
+    @location(4) mode: u32, // bit0: 0=image 1=glyph, bits1..2: rot90, bit3: flipH, bit4: flipV, bit5: nearest, bit6: grid
+    @location(5) tex_size: vec2<u32>,
 };
 
 struct TexOut {
@@ -126,7 +127,25 @@ struct TexOut {
     @location(2) clip_rect: vec4<f32>,
     @location(3) screen_px: vec2<f32>,
     @location(4) @interpolate(flat) mode: u32,
+    @location(5) @interpolate(flat) tex_size: vec2<u32>,
 };
+
+fn transform_image_corner(corner: vec2<f32>, mode: u32) -> vec2<f32> {
+    var c = corner;
+    if ((mode & 8u) != 0u) {
+        c.x = 1.0 - c.x;
+    }
+    if ((mode & 16u) != 0u) {
+        c.y = 1.0 - c.y;
+    }
+    let turns = (mode >> 1u) & 3u;
+    switch (turns) {
+        case 1u: { return vec2<f32>(c.y, 1.0 - c.x); }
+        case 2u: { return vec2<f32>(1.0 - c.x, 1.0 - c.y); }
+        case 3u: { return vec2<f32>(1.0 - c.y, c.x); }
+        default: { return c; }
+    }
+}
 
 @vertex
 fn vs_tex(in: TexIn) -> TexOut {
@@ -137,20 +156,37 @@ fn vs_tex(in: TexIn) -> TexOut {
         1.0 - (px.y / globals.screen_size.y) * 2.0
     );
 
+    var uv_corner = corner;
+    if ((in.mode & 1u) == 0u) {
+        uv_corner = transform_image_corner(corner, in.mode);
+    }
+
     var out: TexOut;
     out.pos = vec4<f32>(ndc, 0.0, 1.0);
-    out.uv = mix(in.uv_rect.xy, in.uv_rect.zw, corner);
+    out.uv = mix(in.uv_rect.xy, in.uv_rect.zw, uv_corner);
     out.tint = in.tint;
     out.clip_rect = in.clip_rect;
     out.screen_px = px;
     out.mode = in.mode;
+    out.tex_size = in.tex_size;
     return out;
 }
 
 @fragment
 fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
+    let tsize = vec2<f32>(f32(max(in.tex_size.x, 1u)), f32(max(in.tex_size.y, 1u)));
+    let texel_pos = in.uv * tsize;
+    let ddx = fwidth(texel_pos.x);
+    let ddy = fwidth(texel_pos.y);
+    let px_per_texel = 1.0 / max(max(ddx, ddy), 0.0001);
+
+    var sample_uv = in.uv;
+    if ((in.mode & 1u) == 0u && (in.mode & 32u) != 0u) {
+        sample_uv = (floor(texel_pos) + vec2<f32>(0.5, 0.5)) / tsize;
+    }
+
     // Sample with implicit LOD in uniform control flow before any discard.
-    let texel = textureSample(t_diffuse, s_diffuse, in.uv);
+    let texel = textureSample(t_diffuse, s_diffuse, sample_uv);
 
     let c = in.clip_rect;
     if (in.screen_px.x < c.x || in.screen_px.y < c.y ||
@@ -159,9 +195,15 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
     }
 
     var out_color = texel * vec4<f32>(srgb_to_linear(in.tint.rgb), in.tint.a);
-    if (in.mode == 1u) {
+    if ((in.mode & 1u) != 0u) {
         // Glyph atlas uses 1-byte `R8Unorm`, exposing coverage in `.r`.
         out_color = vec4<f32>(srgb_to_linear(in.tint.rgb), texel.r * in.tint.a);
+    } else if ((in.mode & 64u) != 0u && px_per_texel >= 6.0) {
+        let f = fract(texel_pos);
+        let d = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * px_per_texel;
+        if (d < 0.75) {
+            out_color = vec4<f32>(mix(out_color.rgb, vec3<f32>(0.5, 0.5, 0.5), 0.38), out_color.a);
+        }
     }
     if (out_color.a <= 0.001) {
         discard;

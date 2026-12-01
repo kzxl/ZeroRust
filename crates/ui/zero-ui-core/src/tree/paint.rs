@@ -192,8 +192,10 @@ impl UiTree {
                 zoom,
                 pan,
                 img_size,
+                transform,
             } => {
-                let target_rect = compute_image_rect(rect, *img_size, *fit, *zoom, *pan);
+                let eff_size = transform.effective_size(*img_size);
+                let target_rect = compute_image_rect(rect, eff_size, *fit, *zoom, *pan);
                 if target_rect.intersects(&next_clip) {
                     out.push_image(
                         ImageCmd {
@@ -202,6 +204,8 @@ impl UiTree {
                             tint: Color::rgb_u8(255, 255, 255),
                             uv_rect: [0.0, 0.0, 1.0, 1.0],
                             clip_rect: next_clip,
+                            transform_flags: transform.to_shader_flags(),
+                            tex_size: [img_size.0, img_size.1],
                         },
                         effective_z,
                     );

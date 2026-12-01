@@ -270,6 +270,12 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 if let Some(ref mut gpu) = self.gpu {
                     gpu.resize(size.width, size.height);
                 }
+                let scale = self
+                    .window
+                    .as_ref()
+                    .map(|w| w.scale_factor() as f32)
+                    .unwrap_or(1.0);
+                self.ctx.window_size = (size.width as f32 / scale, size.height as f32 / scale);
                 self.layout_dirty = true;
                 self.a11y_dirty = true;
                 self.request_redraw();
@@ -283,6 +289,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 let lx = position.x as f32 / scale;
                 let ly = position.y as f32 / scale;
                 self.cursor_pos = (lx, ly);
+                self.ctx.cursor_pos = (lx, ly);
 
                 if self.dragging {
                     let dx = lx - self.last_drag_pos.0;
@@ -294,8 +301,14 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                     self.request_redraw();
                 } else {
                     let new_hover = self.tree.hit_test(lx, ly);
-                    if new_hover != self.hovered_action {
-                        self.hovered_action = new_hover;
+                    let hover_changed = new_hover != self.hovered_action;
+                    self.hovered_action = new_hover;
+                    if self.ctx.track_mouse_move {
+                        self.app
+                            .update(AppEvent::MouseMove { x: lx, y: ly }, &mut self.ctx);
+                        self.layout_dirty = true;
+                        self.request_redraw();
+                    } else if hover_changed {
                         // Paint-only hover update: skip view() + Flexbox relayout.
                         self.request_redraw();
                     }
@@ -425,6 +438,7 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 } else {
                     (self.init_width as f32, self.init_height as f32, 1.0)
                 };
+                self.ctx.window_size = (lw, lh);
                 let _ = self.ensure_text_engine();
                 let text_engine = self.text_engine.as_mut().expect("text engine initialized");
                 text_engine.set_scale_factor(scale);
@@ -518,6 +532,7 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         .map_err(|e| format!("EventLoop error: {e}"))?;
     let event_proxy = event_loop.create_proxy();
     let mut ctx = UiContext::new(ZTheme::clean_light());
+    ctx.window_size = (opts.width as f32, opts.height as f32);
     ctx.waker = super::UiWaker {
         proxy: Some(event_proxy.clone()),
     };

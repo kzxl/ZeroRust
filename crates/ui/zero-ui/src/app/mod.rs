@@ -46,6 +46,7 @@ pub enum AppEvent {
     ImeCommit(String),
     MouseWheel { delta_y: f32, x: f32, y: f32 },
     MouseDrag { dx: f32, dy: f32 },
+    MouseMove { x: f32, y: f32 },
     DroppedFile(PathBuf),
     FrameRendered { frame_index: u64, frame_ms: f64 },
     Wake,
@@ -100,6 +101,9 @@ pub struct UiContext {
     pub focused_action: Option<ActionId>,
     pub startup_profile: StartupProfile,
     pub last_frame_profile: FrameProfile,
+    pub window_size: (f32, f32),
+    pub cursor_pos: (f32, f32),
+    pub track_mouse_move: bool,
     pub(super) should_exit: bool,
     next_handle_id: u64,
     pub(super) pending_uploads: Vec<PendingUpload>,
@@ -128,6 +132,9 @@ impl UiContext {
             focused_action: None,
             startup_profile: StartupProfile::default(),
             last_frame_profile: FrameProfile::default(),
+            window_size: (1280.0, 800.0),
+            cursor_pos: (0.0, 0.0),
+            track_mouse_move: false,
             should_exit: false,
             next_handle_id: 1,
             pending_uploads: Vec::new(),
@@ -143,6 +150,10 @@ impl UiContext {
 
     pub fn set_continuous_redraw(&mut self, enabled: bool) {
         self.continuous_redraw = enabled;
+    }
+
+    pub fn set_track_mouse_move(&mut self, enabled: bool) {
+        self.track_mouse_move = enabled;
     }
 
     pub fn set_focus(&mut self, action: Option<ActionId>) {

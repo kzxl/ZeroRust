@@ -226,8 +226,9 @@ impl GpuRenderer {
                         img.clip_rect.w * scale,
                         img.clip_rect.h * scale,
                     ],
-                    mode: 0,
-                    _pad: [0; 3],
+                    mode: img.transform_flags & !1u32,
+                    tex_size: img.tex_size,
+                    _pad: 0,
                 };
                 let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Image VB"),
