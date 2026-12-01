@@ -4,14 +4,17 @@ use crate::formats::{detect_format, ImageFormatKind};
 use crate::raw_preview::decode_raw_to_rgba8;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use jxl_oxide::JxlImage;
+#[cfg(not(target_os = "windows"))]
 use memmap2::Mmap;
 use psd::Psd;
 use resvg::tiny_skia;
 use resvg::usvg;
 use std::fs::File;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::time::Instant;
+
+pub const MAX_IMAGE_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub enum DecodeError {
@@ -50,6 +53,7 @@ pub struct DecodedImage {
 }
 
 pub enum FileBytes {
+    #[cfg(not(target_os = "windows"))]
     Mmap(Mmap),
     Owned(Vec<u8>),
 }
@@ -58,23 +62,34 @@ impl AsRef<[u8]> for FileBytes {
     #[inline]
     fn as_ref(&self) -> &[u8] {
         match self {
+            #[cfg(not(target_os = "windows"))]
             FileBytes::Mmap(m) => m.as_ref(),
             FileBytes::Owned(v) => v.as_slice(),
         }
     }
 }
 
-/// Zero-lock cross-platform file read: uses mmap for files >= 64 KB, falls back to std::fs::read.
+/// Cross-platform file read with 256 MB safety cap; skips Windows mmap to avoid file locks and page faults.
 pub fn read_file_bytes(path: &Path) -> Result<FileBytes, DecodeError> {
-    let file = File::open(path).map_err(|e| DecodeError::Io(e.to_string()))?;
+    let mut file = File::open(path).map_err(|e| DecodeError::Io(e.to_string()))?;
     let meta = file.metadata().map_err(|e| DecodeError::Io(e.to_string()))?;
-    if meta.len() >= 64 * 1024 {
+    let len = meta.len();
+    if len > MAX_IMAGE_FILE_BYTES {
+        return Err(DecodeError::DecodeFailed(format!(
+            "File exceeds {} MB safety limit ({len} bytes)",
+            MAX_IMAGE_FILE_BYTES / (1024 * 1024)
+        )));
+    }
+    #[cfg(not(target_os = "windows"))]
+    if len >= 64 * 1024 {
         // SAFETY: File is opened read-only; caller holds immutable slice only for synchronous decode duration.
         if let Ok(mmap) = unsafe { Mmap::map(&file) } {
             return Ok(FileBytes::Mmap(mmap));
         }
     }
-    let data = std::fs::read(path).map_err(|e| DecodeError::Io(e.to_string()))?;
+    let mut data = Vec::with_capacity(len as usize);
+    file.read_to_end(&mut data)
+        .map_err(|e| DecodeError::Io(e.to_string()))?;
     Ok(FileBytes::Owned(data))
 }
 

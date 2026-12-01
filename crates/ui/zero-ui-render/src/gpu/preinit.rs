@@ -97,11 +97,15 @@ pub(super) fn open_device_with_cache(
     } else {
         wgpu::Features::empty()
     };
+    let limits = wgpu::Limits {
+        max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+        ..wgpu::Limits::default()
+    };
     let (device, queue) = pollster::block_on(adapter.request_device(
         &wgpu::DeviceDescriptor {
             label: Some("ZeroUI Device"),
             required_features,
-            required_limits: wgpu::Limits::default(),
+            required_limits: limits,
             memory_hints: wgpu::MemoryHints::MemoryUsage,
         },
         None,

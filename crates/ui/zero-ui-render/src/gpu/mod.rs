@@ -66,6 +66,7 @@ pub struct GpuRenderer {
     vector_order: Vec<usize>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
+    max_texture_dim: u32,
 }
 
 impl GpuRenderer {
@@ -269,6 +270,8 @@ impl GpuRenderer {
 
         let initial_globals = (config.width, config.height, u32::from(config.format.is_srgb()));
 
+        let max_texture_dim = device.limits().max_texture_dimension_2d.max(2048);
+
         Ok(Self {
             surface,
             device,
@@ -309,6 +312,7 @@ impl GpuRenderer {
             vector_order: Vec::with_capacity(128),
             images: HashMap::new(),
             next_image_id: 1,
+            max_texture_dim,
         })
     }
 
@@ -356,11 +360,27 @@ impl GpuRenderer {
         height: u32,
         bgra: &[u8],
     ) {
-        let w0 = width.max(1);
-        let h0 = height.max(1);
-        let expected_bytes = (w0 as usize) * (h0 as usize) * 4;
-        let mip_level_count = if (w0 >= 512 || h0 >= 512) && bgra.len() >= expected_bytes {
-            ((w0.max(h0) as f32).log2().floor() as u32 + 1).min(5)
+        if width == 0 || height == 0 {
+            return;
+        }
+        let expected_bytes = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+        if expected_bytes == 0 || bgra.len() < expected_bytes {
+            return;
+        }
+
+        let mut owned_scaled: Option<Vec<u8>> = None;
+        let mut w0 = width;
+        let mut h0 = height;
+        while w0 > self.max_texture_dim || h0 > self.max_texture_dim {
+            let src_slice = owned_scaled.as_deref().unwrap_or(bgra);
+            let (next_buf, nw, nh) = downsample_bgra_2x2(src_slice, w0, h0);
+            w0 = nw;
+            h0 = nh;
+            owned_scaled = Some(next_buf);
+        }
+        let upload_bytes = owned_scaled.as_deref().unwrap_or(bgra);
+        let mip_level_count = if w0 >= 512 || h0 >= 512 {
+            ((w0.max(h0) as f32).log2().floor() as u32 + 1).min(3)
         } else {
             1
         };
@@ -377,7 +397,7 @@ impl GpuRenderer {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                bgra,
+                upload_bytes,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(w0 * 4),
@@ -395,7 +415,11 @@ impl GpuRenderer {
                 let mut cur_h = h0;
                 let mut prev: Vec<u8> = Vec::new();
                 for level in 1..mip_level_count {
-                    let src_slice = if level == 1 { bgra } else { prev.as_slice() };
+                    let src_slice = if level == 1 {
+                        upload_bytes
+                    } else {
+                        prev.as_slice()
+                    };
                     let (next_buf, nw, nh) = downsample_bgra_2x2(src_slice, cur_w, cur_h);
                     self.queue.write_texture(
                         wgpu::TexelCopyTextureInfo {
@@ -482,30 +506,33 @@ impl GpuRenderer {
 
 /// 2x2 box-filter downsampler for BGRA8 mipmap generation.
 pub fn downsample_bgra_2x2(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
-    let w = w.max(1);
-    let h = h.max(1);
-    let nw = (w / 2).max(1);
-    let nh = (h / 2).max(1);
-    let mut dst = vec![0u8; (nw * nh * 4) as usize];
+    let w_u = w.max(1) as usize;
+    let h_u = h.max(1) as usize;
+    let nw = (w_u / 2).max(1);
+    let nh = (h_u / 2).max(1);
+    let mut dst = vec![0u8; nw * nh * 4];
+    let src_row_stride = w_u * 4;
+    if src.len() < h_u.saturating_mul(src_row_stride) {
+        return (dst, nw as u32, nh as u32);
+    }
     for ny in 0..nh {
-        let sy0 = (ny * 2).min(h - 1);
-        let sy1 = (sy0 + 1).min(h - 1);
+        let sy0 = (ny * 2).min(h_u - 1);
+        let sy1 = (sy0 + 1).min(h_u - 1);
+        let row0 = &src[sy0 * src_row_stride..(sy0 + 1) * src_row_stride];
+        let row1 = &src[sy1 * src_row_stride..(sy1 + 1) * src_row_stride];
+        let dst_row = &mut dst[ny * nw * 4..(ny + 1) * nw * 4];
         for nx in 0..nw {
-            let sx0 = (nx * 2).min(w - 1);
-            let sx1 = (sx0 + 1).min(w - 1);
-            let p00 = ((sy0 * w + sx0) * 4) as usize;
-            let p10 = ((sy0 * w + sx1) * 4) as usize;
-            let p01 = ((sy1 * w + sx0) * 4) as usize;
-            let p11 = ((sy1 * w + sx1) * 4) as usize;
-            let out_i = ((ny * nw + nx) * 4) as usize;
+            let sx0 = (nx * 2).min(w_u - 1) * 4;
+            let sx1 = (nx * 2 + 1).min(w_u - 1) * 4;
+            let out_i = nx * 4;
             for c in 0..4 {
-                let sum = src[p00 + c] as u16
-                    + src[p10 + c] as u16
-                    + src[p01 + c] as u16
-                    + src[p11 + c] as u16;
-                dst[out_i + c] = ((sum + 2) / 4) as u8;
+                let sum = row0[sx0 + c] as u16
+                    + row0[sx1 + c] as u16
+                    + row1[sx0 + c] as u16
+                    + row1[sx1 + c] as u16;
+                dst_row[out_i + c] = ((sum + 2) / 4) as u8;
             }
         }
     }
-    (dst, nw, nh)
+    (dst, nw as u32, nh as u32)
 }

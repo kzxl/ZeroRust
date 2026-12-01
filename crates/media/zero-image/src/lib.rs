@@ -20,7 +20,7 @@ pub use formats::{detect_format, is_supported_extension, ImageFormatKind, SUPPOR
 pub use navigator::{
     natural_cmp, scan_directory, scan_directory_fast, DirFileEntry, SortBy, SortDirection,
 };
-pub use thumbnail::decode_thumbnail;
+pub use thumbnail::{decode_thumbnail, resize_pixel_buffer};
 
 #[cfg(test)]
 mod tests {
@@ -250,5 +250,27 @@ mod tests {
         assert!(decode_animation(&static_png).unwrap().is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resize_pixel_buffer_downscales_and_clones_small_safely() {
+        let big = PixelBuffer {
+            width: 400,
+            height: 200,
+            stride: 1600,
+            bgra_pixels: vec![128u8; 400 * 200 * 4],
+        };
+        let thumb = resize_pixel_buffer(&big, 128).unwrap();
+        assert_eq!((thumb.width, thumb.height), (128, 64));
+        assert_eq!(thumb.stride, 128 * 4);
+
+        let small = PixelBuffer {
+            width: 32,
+            height: 24,
+            stride: 128,
+            bgra_pixels: vec![99u8; 32 * 24 * 4],
+        };
+        let kept = resize_pixel_buffer(&small, 128).unwrap();
+        assert_eq!((kept.width, kept.height), (32, 24));
     }
 }

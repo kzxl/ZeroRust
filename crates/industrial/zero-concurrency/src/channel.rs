@@ -250,6 +250,23 @@ impl<T> ZeroSender<T> {
         }
     }
 
+    /// Sends `item` without blocking, evicting the oldest queued item if the channel is full.
+    pub fn send_drop_oldest(&self, mut item: T) -> Result<(), SendError<T>> {
+        let mut backoff = Backoff::new();
+        loop {
+            match self.try_send(item) {
+                Ok(()) => return Ok(()),
+                Err(TrySendError::Closed(val)) => return Err(SendError(val)),
+                Err(TrySendError::Full(val)) => {
+                    item = val;
+                    if self.shared.ring.try_pop().is_none() {
+                        backoff.snooze();
+                    }
+                }
+            }
+        }
+    }
+
     /// Sends `item`, waiting up to `timeout` if the channel is full.
     pub fn send_timeout(&self, mut item: T, timeout: Duration) -> Result<(), SendTimeoutError<T>> {
         let deadline = Instant::now() + timeout;

@@ -909,4 +909,20 @@ mod tests {
         assert!(!dl.quads.is_empty());
         assert!(!dl.texts.is_empty());
     }
+
+    #[test]
+    fn remove_image_cancels_unflushed_pending_upload_without_vram_leak() {
+        let mut ctx = UiContext::new(ZTheme::obsidian_dark());
+        let buf = zero_image::PixelBuffer {
+            width: 2,
+            height: 2,
+            stride: 8,
+            bgra_pixels: vec![0u8; 16],
+        };
+        let handle = ctx.upload_image(&buf);
+        assert_eq!(ctx.pending_uploads.len(), 1);
+        ctx.remove_image(handle);
+        assert!(ctx.pending_uploads.is_empty());
+        assert!(ctx.pending_removals.is_empty());
+    }
 }

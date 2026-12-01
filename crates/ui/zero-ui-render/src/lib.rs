@@ -288,6 +288,16 @@ mod tests {
         assert_eq!((nw, nh), (2, 2));
         assert_eq!(dst.len(), 16);
         assert_eq!(&dst[0..4], &[20, 60, 100, 200]);
+
+        // Odd dimensions and short buffer safety guard.
+        let odd = vec![40u8; 3 * 3 * 4];
+        let (odd_dst, ow, oh) = downsample_bgra_2x2(&odd, 3, 3);
+        assert_eq!((ow, oh), (1, 1));
+        assert_eq!(odd_dst, vec![40, 40, 40, 40]);
+
+        let (short_dst, sw, sh) = downsample_bgra_2x2(&[1, 2, 3], 4, 4);
+        assert_eq!((sw, sh), (2, 2));
+        assert_eq!(short_dst.len(), 16);
     }
 
     #[test]

@@ -255,6 +255,14 @@ fn channel_blocking_batch_latest_and_disconnect() {
     assert_eq!(rx.recv_latest().unwrap(), 5);
     assert!(rx.is_empty());
 
+    // Non-blocking drop-oldest send never blocks when saturated.
+    let (cap_tx, cap_rx) = channel::<usize>(2);
+    for v in 0..10 {
+        cap_tx.send_drop_oldest(v).unwrap();
+    }
+    assert_eq!(cap_rx.recv_latest().unwrap(), 9);
+    assert!(cap_rx.is_empty());
+
     // Disconnect unblocking.
     drop(tx);
     assert_eq!(rx.recv(), Err(RecvError::Closed));

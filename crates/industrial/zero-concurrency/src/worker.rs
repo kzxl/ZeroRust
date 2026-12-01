@@ -106,6 +106,15 @@ impl<T: Send + 'static> DedicatedWorker<T> {
         }
     }
 
+    /// Enqueues an item without blocking, evicting the oldest queued item if full.
+    #[inline]
+    pub fn send_latest(&self, item: T) -> Result<(), SendError<T>> {
+        match self.tx {
+            Some(ref tx) => tx.send_drop_oldest(item),
+            None => Err(SendError(item)),
+        }
+    }
+
     /// Closes the worker queue and waits for the background thread to finish.
     pub fn shutdown(mut self) {
         self.stop_and_join();

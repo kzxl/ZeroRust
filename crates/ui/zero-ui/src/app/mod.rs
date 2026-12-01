@@ -292,6 +292,10 @@ impl UiContext {
     }
 
     pub fn remove_image(&mut self, handle: ImageHandle) {
+        if let Some(pos) = self.pending_uploads.iter().position(|u| u.handle == handle) {
+            self.pending_uploads.swap_remove(pos);
+            return;
+        }
         self.pending_removals.push(handle);
     }
 
