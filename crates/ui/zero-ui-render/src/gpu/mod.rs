@@ -7,7 +7,7 @@ pub use preinit::{GpuInitTimings, GpuPreInit};
 pub use render::{collect_sorted_layers, snap_quad_rect, RenderTimings};
 
 use crate::text::{TexInstance, ATLAS_SIZE};
-use pipeline::{GlobalsUniform, QuadInstance};
+use pipeline::{GlobalsUniform, QuadInstance, VectorInstance};
 use preinit::{
     backend_name, build_surface_config, default_instance_flags, load_or_create_pipeline_cache,
     open_device_with_cache, persist_pipeline_cache, request_best_adapter,
@@ -38,6 +38,7 @@ pub struct GpuRenderer {
     quad_pipeline: wgpu::RenderPipeline,
     tex_pipeline: wgpu::RenderPipeline,
     glyph_pipeline: wgpu::RenderPipeline,
+    vector_pipeline: wgpu::RenderPipeline,
     tex_bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     atlas_texture: wgpu::Texture,
@@ -45,20 +46,24 @@ pub struct GpuRenderer {
     quad_vb: Option<(wgpu::Buffer, usize)>,
     text_vb: Option<(wgpu::Buffer, usize)>,
     image_vb: Option<(wgpu::Buffer, usize)>,
+    vector_vb: Option<(wgpu::Buffer, usize)>,
     wire_vb: Option<(wgpu::Buffer, usize)>,
     quad_scratch: Vec<QuadInstance>,
     wire_scratch: Vec<QuadInstance>,
     text_scratch: Vec<TexInstance>,
     image_scratch: Vec<TexInstance>,
+    vector_scratch: Vec<VectorInstance>,
     image_meta: Vec<ImageHandle>,
     layer_scratch: Vec<i16>,
     quad_ranges: Vec<std::ops::Range<u32>>,
     text_ranges: Vec<std::ops::Range<u32>>,
     image_ranges: Vec<std::ops::Range<u32>>,
+    vector_ranges: Vec<std::ops::Range<u32>>,
     bucket_counts: Vec<u32>,
     bucket_offsets: Vec<u32>,
     text_order: Vec<usize>,
     image_order: Vec<usize>,
+    vector_order: Vec<usize>,
     images: HashMap<ImageHandle, GpuImage>,
     next_image_id: u64,
 }
@@ -188,6 +193,7 @@ impl GpuRenderer {
         let quad_pipeline = pipelines.quad_pipeline;
         let tex_pipeline = pipelines.tex_pipeline;
         let glyph_pipeline = pipelines.glyph_pipeline;
+        let vector_pipeline = pipelines.vector_pipeline;
 
         let globals_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("ZeroUI Globals"),
@@ -275,6 +281,7 @@ impl GpuRenderer {
             quad_pipeline,
             tex_pipeline,
             glyph_pipeline,
+            vector_pipeline,
             tex_bind_group_layout,
             sampler,
             atlas_texture,
@@ -282,20 +289,24 @@ impl GpuRenderer {
             quad_vb: None,
             text_vb: None,
             image_vb: None,
+            vector_vb: None,
             wire_vb: None,
             quad_scratch: Vec::with_capacity(512),
             wire_scratch: Vec::with_capacity(128),
             text_scratch: Vec::with_capacity(2048),
             image_scratch: Vec::with_capacity(32),
+            vector_scratch: Vec::with_capacity(128),
             image_meta: Vec::with_capacity(32),
             layer_scratch: Vec::with_capacity(8),
             quad_ranges: Vec::with_capacity(8),
             text_ranges: Vec::with_capacity(8),
             image_ranges: Vec::with_capacity(8),
+            vector_ranges: Vec::with_capacity(8),
             bucket_counts: Vec::with_capacity(8),
             bucket_offsets: Vec::with_capacity(8),
             text_order: Vec::with_capacity(512),
             image_order: Vec::with_capacity(32),
+            vector_order: Vec::with_capacity(128),
             images: HashMap::new(),
             next_image_id: 1,
         })

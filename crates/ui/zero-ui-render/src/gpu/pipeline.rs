@@ -22,12 +22,26 @@ pub(super) struct QuadInstance {
     pub(super) _pad: [f32; 2],
 }
 
+#[repr(C)]
+#[derive(Copy, Clone, Pod, Zeroable)]
+pub(super) struct VectorInstance {
+    pub(super) bounds: [f32; 4],
+    pub(super) p01: [f32; 4],
+    pub(super) p2_params: [f32; 4],
+    pub(super) fill_color: [f32; 4],
+    pub(super) stroke_color: [f32; 4],
+    pub(super) clip_rect: [f32; 4],
+    pub(super) kind: u32,
+    pub(super) _pad: [u32; 3],
+}
+
 pub struct PipelineBundle {
     pub globals_bgl: wgpu::BindGroupLayout,
     pub tex_bind_group_layout: wgpu::BindGroupLayout,
     pub quad_pipeline: wgpu::RenderPipeline,
     pub tex_pipeline: wgpu::RenderPipeline,
     pub glyph_pipeline: wgpu::RenderPipeline,
+    pub vector_pipeline: wgpu::RenderPipeline,
 }
 
 #[inline]
@@ -270,11 +284,50 @@ pub fn create_pipelines_with_cache(
         cache,
     });
 
+    let vector_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("ZeroUI SDF Vector Canvas Pipeline"),
+        layout: Some(&quad_layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_vector"),
+            compilation_options: Default::default(),
+            buffers: &[wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<VectorInstance>() as wgpu::BufferAddress,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x4,
+                    1 => Float32x4,
+                    2 => Float32x4,
+                    3 => Float32x4,
+                    4 => Float32x4,
+                    5 => Float32x4,
+                    6 => Uint32
+                ],
+            }],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_vector"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview: None,
+        cache,
+    });
+
     PipelineBundle {
         globals_bgl,
         tex_bind_group_layout,
         quad_pipeline,
         tex_pipeline,
         glyph_pipeline,
+        vector_pipeline,
     }
 }

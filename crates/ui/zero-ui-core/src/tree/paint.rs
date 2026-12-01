@@ -533,6 +533,15 @@ impl UiTree {
                     );
                 }
             }
+            ElementKind::Canvas(ops) => {
+                for op in ops {
+                    if let Some(cmd) =
+                        op.to_vector_cmd((rect.x, rect.y), next_clip, next_clip_radius, eff_opacity)
+                    {
+                        out.push_vector(cmd, effective_z);
+                    }
+                }
+            }
         }
 
         let eff_focus_ring = node.style.focus_ring_color.unwrap_or(focus_ring_color);

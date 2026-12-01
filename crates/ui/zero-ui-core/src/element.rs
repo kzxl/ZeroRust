@@ -1,4 +1,5 @@
 use crate::a11y::{A11yProps, A11yRole};
+use crate::canvas::{CanvasOp, CanvasPainter};
 use crate::draw::ImageHandle;
 use crate::style::{
     Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
@@ -131,6 +132,7 @@ pub enum ElementKind {
         img_size: (u32, u32),
         transform: ImageTransform,
     },
+    Canvas(Vec<CanvasOp>),
     MemoReuse(u64),
 }
 
@@ -734,4 +736,11 @@ pub fn image_el(handle: ImageHandle, img_w: u32, img_h: u32) -> Element {
         img_size: (img_w, img_h),
         transform: ImageTransform::default(),
     })
+}
+
+#[inline]
+pub fn canvas_el<F: FnOnce(&mut CanvasPainter)>(draw: F) -> Element {
+    let mut painter = CanvasPainter::new();
+    draw(&mut painter);
+    Element::new(ElementKind::Canvas(painter.finish()))
 }

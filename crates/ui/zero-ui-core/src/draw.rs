@@ -1,3 +1,4 @@
+use crate::canvas::VectorCmd;
 use crate::style::{TextAlign, TextOverflow};
 use crate::theme::Color;
 
@@ -95,10 +96,12 @@ pub struct DrawList {
     pub quads: Vec<QuadCmd>,
     pub texts: Vec<TextCmd>,
     pub images: Vec<ImageCmd>,
+    pub vectors: Vec<VectorCmd>,
     pub wireframes: Vec<QuadCmd>,
     pub quad_layers: Vec<i16>,
     pub text_layers: Vec<i16>,
     pub image_layers: Vec<i16>,
+    pub vector_layers: Vec<i16>,
     pub has_layers: bool,
     pub node_count: usize,
     pub culled_count: usize,
@@ -118,10 +121,21 @@ impl DrawList {
         self.text_layers.clear();
         self.images.clear();
         self.image_layers.clear();
+        self.vectors.clear();
+        self.vector_layers.clear();
         self.wireframes.clear();
         self.has_layers = false;
         self.node_count = 0;
         self.culled_count = 0;
+    }
+
+    #[inline]
+    pub fn push_vector(&mut self, cmd: VectorCmd, z: i16) {
+        if z != 0 {
+            self.has_layers = true;
+        }
+        self.vectors.push(cmd);
+        self.vector_layers.push(z);
     }
 
     #[inline]

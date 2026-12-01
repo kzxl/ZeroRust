@@ -1,8 +1,10 @@
-use super::pipeline::{srgb_channel_to_linear, upload_instances, GlobalsUniform, QuadInstance};
+use super::pipeline::{
+    srgb_channel_to_linear, upload_instances, GlobalsUniform, QuadInstance, VectorInstance,
+};
 use super::GpuRenderer;
 use crate::text::{TexInstance, TextEngine, ATLAS_SIZE};
 use bytemuck::Zeroable;
-use zero_ui_core::{Color, DrawList, ImageHandle, Rect};
+use zero_ui_core::{Color, DrawList, ImageHandle, Rect, VectorCmd, VectorKind};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderTimings {
@@ -39,14 +41,16 @@ pub fn snap_quad_rect(rect: Rect, scale: f32) -> [f32; 4] {
 enum BoundPipe {
     None,
     Quad,
+    Vector,
     Image,
     Glyph,
 }
 
-/// Collects sorted unique `z_index` layers across quads, images, and texts.
+/// Collects sorted unique `z_index` layers across quads, vectors, images, and texts.
 pub fn collect_sorted_layers(draw_list: &DrawList, out: &mut Vec<i16>) {
     out.clear();
     out.extend_from_slice(&draw_list.quad_layers);
+    out.extend_from_slice(&draw_list.vector_layers);
     out.extend_from_slice(&draw_list.image_layers);
     out.extend_from_slice(&draw_list.text_layers);
     out.sort_unstable();
@@ -353,6 +357,74 @@ impl GpuRenderer {
             &self.text_scratch,
         );
 
+        let make_vector = |v: &VectorCmd| {
+            let p0 = [v.p0[0] * scale, v.p0[1] * scale];
+            let p1 = match v.kind {
+                VectorKind::Arc => [v.p1[0] * scale, v.p1[1]],
+                VectorKind::Circle => [v.p1[0] * scale, 0.0],
+                _ => [v.p1[0] * scale, v.p1[1] * scale],
+            };
+            let p2 = match v.kind {
+                VectorKind::Arc | VectorKind::Circle => v.p2,
+                _ => [v.p2[0] * scale, v.p2[1] * scale],
+            };
+            VectorInstance {
+                bounds: [
+                    v.bounds.x * scale,
+                    v.bounds.y * scale,
+                    v.bounds.w * scale,
+                    v.bounds.h * scale,
+                ],
+                p01: [p0[0], p0[1], p1[0], p1[1]],
+                p2_params: [
+                    p2[0],
+                    p2[1],
+                    v.stroke_width * scale,
+                    v.clip_radius * scale,
+                ],
+                fill_color: v.fill_color.to_array(),
+                stroke_color: v.stroke_color.to_array(),
+                clip_rect: snap_quad_rect(v.clip_rect, scale),
+                kind: v.kind as u32,
+                _pad: [0, 0, 0],
+            }
+        };
+
+        self.vector_scratch.clear();
+        self.vector_ranges.clear();
+        if layered {
+            let mut vec_ord_ranges = Vec::new();
+            bucket_indices_by_layer(
+                &self.layer_scratch,
+                &draw_list.vector_layers,
+                draw_list.vectors.len(),
+                &mut self.bucket_counts,
+                &mut self.bucket_offsets,
+                &mut self.vector_order,
+                &mut vec_ord_ranges,
+            );
+            for ord_range in &vec_ord_ranges {
+                let start = self.vector_scratch.len() as u32;
+                for &vi in &self.vector_order[ord_range.start as usize..ord_range.end as usize] {
+                    self.vector_scratch
+                        .push(make_vector(&draw_list.vectors[vi]));
+                }
+                let end = self.vector_scratch.len() as u32;
+                self.vector_ranges.push(start..end);
+            }
+        } else {
+            self.vector_scratch
+                .extend(draw_list.vectors.iter().map(make_vector));
+        }
+
+        let has_vectors = upload_instances(
+            &self.device,
+            &self.queue,
+            &mut self.vector_vb,
+            "Vector VB",
+            &self.vector_scratch,
+        );
+
         let make_image = |img: &zero_ui_core::ImageCmd| TexInstance {
             rect: [
                 img.rect.x * scale,
@@ -502,6 +574,19 @@ impl GpuRenderer {
                             }
                         }
                     }
+                    if has_vectors {
+                        let range = &self.vector_ranges[li];
+                        if !range.is_empty() {
+                            if let Some((ref vb, _)) = self.vector_vb {
+                                if pipe != BoundPipe::Vector {
+                                    pass.set_pipeline(&self.vector_pipeline);
+                                    pass.set_vertex_buffer(0, vb.slice(..));
+                                    pipe = BoundPipe::Vector;
+                                }
+                                pass.draw(0..6, range.clone());
+                            }
+                        }
+                    }
                     if has_images {
                         let range = self.image_ranges[li].clone();
                         if !range.is_empty() {
@@ -540,6 +625,15 @@ impl GpuRenderer {
                         pass.set_vertex_buffer(0, vb.slice(..));
                         pipe = BoundPipe::Quad;
                         pass.draw(0..6, 0..self.quad_scratch.len() as u32);
+                    }
+                }
+
+                if has_vectors {
+                    if let Some((ref vb, _)) = self.vector_vb {
+                        pass.set_pipeline(&self.vector_pipeline);
+                        pass.set_vertex_buffer(0, vb.slice(..));
+                        pipe = BoundPipe::Vector;
+                        pass.draw(0..6, 0..self.vector_scratch.len() as u32);
                     }
                 }
 

@@ -413,6 +413,9 @@ impl UiTree {
                     *transform = nt;
                 }
                 (ElementKind::Container, ElementKind::Container) => {}
+                (ElementKind::Canvas(old_ops), ElementKind::Canvas(new_ops)) => {
+                    *old_ops = new_ops;
+                }
                 (old_kind, new_kind) => {
                     *old_kind = new_kind;
                     node.last_measured = None;

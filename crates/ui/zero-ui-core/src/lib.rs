@@ -1,5 +1,6 @@
 pub mod a11y;
 pub mod anim;
+pub mod canvas;
 pub mod draw;
 pub mod element;
 pub mod style;
@@ -8,10 +9,11 @@ pub mod tree;
 
 pub use a11y::{A11yProps, A11yRole, A11ySnapshot, A11ySnapshotNode};
 pub use anim::{clamp_overlay_pos, Spring, Tween};
+pub use canvas::{CanvasOp, CanvasPainter, VectorCmd, VectorKind};
 pub use draw::{DrawList, ImageCmd, ImageHandle, QuadCmd, Rect, TextCmd};
 pub use element::{
-    action_id, box_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static, ActionId,
-    ChannelMode, Element, ElementKind, ImageFit, ImageTransform,
+    action_id, box_el, canvas_el, col, grid, image_el, reuse_memo, row, spacer, text, text_static,
+    ActionId, ChannelMode, Element, ElementKind, ImageFit, ImageTransform,
 };
 pub use style::{
     Align, CursorKind, DisplayMode, Edges, FlexDir, FlexWrapMode, Justify, Length, Overflow,
@@ -883,5 +885,53 @@ mod tests {
             .quads
             .iter()
             .any(|q| q.border_color == f_border && q.border_width == 2.0));
+    }
+
+    #[test]
+    fn canvas_painter_emits_translated_vectors_and_skips_taffy_relayout_on_redraw() {
+        let build_scene = |sweep: f32| {
+            col().w(300.0).h(220.0).p(20.0).child(
+                canvas_el(|p| {
+                    p.line((0.0, 0.0), (80.0, 40.0), 2.0, Color::hex(0x38BDF8));
+                    p.circle(
+                        (50.0, 50.0),
+                        20.0,
+                        Color::hex(0x0EA5E9),
+                        1.5,
+                        Color::hex(0xFFFFFF),
+                    );
+                    p.arc((60.0, 60.0), 30.0, 135.0, sweep, 4.0, Color::hex(0x22C55E));
+                    p.quad_bezier((10.0, 10.0), (40.0, 0.0), (80.0, 20.0), 2.0, Color::hex(0xF59E0B));
+                    p.area_chart(
+                        &[(0.0, 40.0), (20.0, 15.0), (40.0, 30.0)],
+                        60.0,
+                        Color::rgba_u8(56, 189, 248, 80),
+                        1.5,
+                        Color::hex(0x38BDF8),
+                    );
+                })
+                .w(200.0)
+                .h(140.0),
+            )
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(build_scene(180.0), 300.0, 220.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 300.0, 220.0), None, false, &mut dl);
+        assert!(dl.vectors.len() >= 10);
+        // Line coordinates are translated by parent padding (20.0, 20.0).
+        assert_eq!(dl.vectors[0].kind, VectorKind::Line);
+        assert!((dl.vectors[0].p0[0] - 20.0).abs() < 0.01);
+        assert!((dl.vectors[0].p0[1] - 20.0).abs() < 0.01);
+        assert_eq!(dl.vectors[1].kind, VectorKind::Circle);
+        assert_eq!(dl.vectors[2].kind, VectorKind::Arc);
+        assert_eq!(dl.vectors[3].kind, VectorKind::QuadBezier);
+
+        // Mutating only canvas operations skips Taffy layout completely.
+        tree.build_and_layout(build_scene(240.0), 300.0, 220.0, &mut measurer);
+        assert!(tree.last_reconcile_stats().layout_skipped);
     }
 }

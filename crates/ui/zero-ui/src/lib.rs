@@ -11,16 +11,16 @@ pub use app::{
 pub use widgets::{
     scroll_offset_from_pointer, slider_value_from_pointer, splitter_size_from_pointer, z_alert,
     z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary, z_button_secondary,
-    z_card, z_checkbox, z_context_menu, z_data_grid, z_data_grid_row, z_data_grid_row_cells,
-    z_divider_h, z_divider_v, z_empty_state, z_error_state, z_histogram_bars, z_icon,
-    z_icon_button, z_kpi_card, z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view,
-    z_scroll_view_interactive, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
-    z_slider, z_slider_draggable, z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row,
-    z_tabs, z_text_input, z_text_input_state, z_text_input_styled, z_textarea, z_toast,
-    z_toggle_button, z_tooltip, z_tree_view, z_tree_view_custom, z_virtual_table,
-    z_window_titlebar, ButtonStyle, CardStyle, DataGridColumn, DataGridConfig, InputStyle,
-    MenuItem, SortDirection, StatusTone, TableColumn, TextAreaState, TextInputState, TreeNodeItem,
-    ZButton, ZCard, ZIcon,
+    z_canvas, z_card, z_checkbox, z_context_menu, z_data_grid, z_data_grid_row,
+    z_data_grid_row_cells, z_divider_h, z_divider_v, z_empty_state, z_error_state,
+    z_histogram_bars, z_icon, z_icon_button, z_knob, z_kpi_card, z_list_item, z_modal,
+    z_progress_bar, z_radial_gauge, z_radio_group, z_scroll_view, z_scroll_view_interactive,
+    z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
+    z_sparkline, z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row, z_tabs,
+    z_text_input, z_text_input_state, z_text_input_styled, z_textarea, z_toast, z_toggle_button,
+    z_tooltip, z_tree_view, z_tree_view_custom, z_virtual_table, z_window_titlebar, ButtonStyle,
+    CardStyle, DataGridColumn, DataGridConfig, InputStyle, MenuItem, SortDirection, StatusTone,
+    TableColumn, TextAreaState, TextInputState, TreeNodeItem, ZButton, ZCard, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -822,6 +822,36 @@ mod tests {
         let mut dl = DrawList::default();
         ui.collect_draw_list(Rect::new(0.0, 0.0, 640.0, 480.0), None, false, &mut dl);
         assert!(!dl.quads.is_empty());
+        assert!(!dl.texts.is_empty());
+    }
+
+    #[test]
+    fn c2_canvas_gauge_sparkline_and_knob_layout_and_emit_vectors() {
+        let theme = ZTheme::obsidian_dark();
+        let samples = [12.0, 18.0, 15.0, 29.0, 42.0, 38.0, 55.0];
+        let root = col()
+            .w(500.0)
+            .h(300.0)
+            .gap(12.0)
+            .p(12.0)
+            .child(z_radial_gauge("CPU", "74%", 0.74, 96.0, theme.primary_accent, &theme))
+            .child(z_sparkline(&samples, 220.0, 56.0, theme.success, true, &theme))
+            .child(z_knob("Gain", 0.65, 56.0, action_id("c2.knob"), &theme))
+            .child(
+                z_canvas(|p| {
+                    p.cubic_bezier((0.0, 20.0), (20.0, 0.0), (60.0, 40.0), (80.0, 20.0), 2.0, theme.warning);
+                })
+                .w(100.0)
+                .h(40.0),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 500.0, 300.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 500.0, 300.0), None, false, &mut dl);
+        assert!(dl.vectors.len() >= 25, "expected gauge + sparkline + knob + bezier vectors");
         assert!(!dl.texts.is_empty());
     }
 }

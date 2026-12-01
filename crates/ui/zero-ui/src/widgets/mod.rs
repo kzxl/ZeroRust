@@ -1,4 +1,5 @@
 pub mod buttons;
+pub mod canvas;
 pub mod custom;
 pub mod data;
 pub mod feedback;
@@ -12,6 +13,7 @@ pub use buttons::{
     z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_icon_button,
     z_segmented_control, z_toggle_button,
 };
+pub use canvas::{z_canvas, z_knob, z_radial_gauge, z_sparkline};
 pub use custom::{ButtonStyle, CardStyle, ZButton, ZCard};
 pub use data::{
     z_data_grid, z_data_grid_row, z_data_grid_row_cells, z_histogram_bars, z_kpi_card, z_list_item,

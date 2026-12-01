@@ -371,4 +371,29 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn collect_sorted_layers_includes_vector_layers() {
+        let mut dl = zero_ui_core::DrawList::default();
+        let rect = Rect::new(0.0, 0.0, 50.0, 50.0);
+        dl.push_vector(
+            zero_ui_core::VectorCmd {
+                bounds: rect,
+                p0: [10.0, 10.0],
+                p1: [40.0, 40.0],
+                p2: [0.0, 0.0],
+                fill_color: zero_ui_core::Color::TRANSPARENT,
+                stroke_color: ZTheme::obsidian_dark().primary_accent,
+                stroke_width: 2.0,
+                clip_rect: rect,
+                clip_radius: 0.0,
+                kind: zero_ui_core::VectorKind::Line,
+            },
+            15,
+        );
+        assert!(dl.has_layers);
+        let mut layers = Vec::new();
+        gpu::collect_sorted_layers(&dl, &mut layers);
+        assert_eq!(layers, vec![15]);
+    }
 }
