@@ -515,6 +515,31 @@ pub fn downsample_bgra_2x2(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
     if src.len() < h_u.saturating_mul(src_row_stride) {
         return (dst, nw as u32, nh as u32);
     }
+    if w_u >= 2 && h_u >= 2 {
+        for ny in 0..nh {
+            let sy = ny * 2;
+            let row0 = &src[sy * src_row_stride..(sy + 1) * src_row_stride];
+            let row1 = &src[(sy + 1) * src_row_stride..(sy + 2) * src_row_stride];
+            let dst_row = &mut dst[ny * nw * 4..(ny + 1) * nw * 4];
+            for ((p0, p1), out) in row0
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(row1.as_chunks::<8>().0.iter())
+                .zip(dst_row.as_chunks_mut::<4>().0.iter_mut())
+            {
+                for c in 0..4 {
+                    let sum = u16::from(p0[c])
+                        + u16::from(p0[c + 4])
+                        + u16::from(p1[c])
+                        + u16::from(p1[c + 4])
+                        + 2;
+                    out[c] = (sum >> 2) as u8;
+                }
+            }
+        }
+        return (dst, nw as u32, nh as u32);
+    }
     for ny in 0..nh {
         let sy0 = (ny * 2).min(h_u - 1);
         let sy1 = (sy0 + 1).min(h_u - 1);
@@ -526,11 +551,12 @@ pub fn downsample_bgra_2x2(src: &[u8], w: u32, h: u32) -> (Vec<u8>, u32, u32) {
             let sx1 = (nx * 2 + 1).min(w_u - 1) * 4;
             let out_i = nx * 4;
             for c in 0..4 {
-                let sum = row0[sx0 + c] as u16
-                    + row0[sx1 + c] as u16
-                    + row1[sx0 + c] as u16
-                    + row1[sx1 + c] as u16;
-                dst_row[out_i + c] = ((sum + 2) / 4) as u8;
+                let sum = u16::from(row0[sx0 + c])
+                    + u16::from(row0[sx1 + c])
+                    + u16::from(row1[sx0 + c])
+                    + u16::from(row1[sx1 + c])
+                    + 2;
+                dst_row[out_i + c] = (sum >> 2) as u8;
             }
         }
     }
