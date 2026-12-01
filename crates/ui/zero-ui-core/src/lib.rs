@@ -18,7 +18,7 @@ pub use style::{
     PositionMode, Style, TextAlign, TextOverflow, BORDER_ALL, BORDER_BOTTOM, BORDER_LEFT,
     BORDER_RIGHT, BORDER_TOP,
 };
-pub use theme::{Color, ZTheme};
+pub use theme::{Color, Density, ZTheme};
 pub use tree::{
     compute_image_rect, HitResult, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree,
 };
@@ -794,5 +794,94 @@ mod tests {
         assert!((dl.texts[0].clip_radius - 12.0).abs() < 0.01);
         assert_eq!(dl.images.len(), 1);
         assert!((dl.images[0].clip_radius - 16.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn theme_density_accent_and_color_helpers_adjust_tokens() {
+        let base = ZTheme::clean_light();
+        assert!((base.control_height - 28.0).abs() < 0.01);
+
+        let compact = base.with_density(Density::Compact);
+        assert!((compact.control_height - 24.0).abs() < 0.01);
+        assert!(compact.radius_md < base.radius_md);
+
+        let touch = base.with_density(Density::Comfortable);
+        assert!((touch.control_height - 34.0).abs() < 0.01);
+
+        let accent = Color::hex(0x9333EA);
+        let branded = touch.with_accent(accent).with_radius(2.0, 4.0, 6.0);
+        assert_eq!(branded.primary_accent, accent);
+        assert!((branded.focus_ring.a - 0.75).abs() < 0.01);
+        assert!((branded.radius_lg - 6.0).abs() < 0.01);
+
+        let mid = Color::rgb_u8(0, 0, 0).lerp(Color::rgb_u8(200, 100, 50), 0.5);
+        assert!((mid.r - (100.0 / 255.0)).abs() < 0.01);
+        assert!(Color::rgb_u8(200, 200, 200).darken(0.5).r < 0.5);
+        assert!(Color::rgb_u8(0, 0, 0).lighten(0.5).r > 0.45);
+    }
+
+    #[test]
+    fn state_styles_gradient_and_inherited_hover_text_color_emit_correctly() {
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        let btn_act = action_id("c1.custom_btn");
+        let start = Color::hex(0x2563EB);
+        let end = Color::hex(0x7C3AED);
+        let h_border = Color::hex(0xF59E0B);
+        let f_border = Color::hex(0x10B981);
+        let h_text = Color::hex(0xFEF08A);
+
+        let root = col()
+            .w(240.0)
+            .h(120.0)
+            .child(
+                row()
+                    .w(160.0)
+                    .h(36.0)
+                    .bg_gradient(start, end, 90.0)
+                    .border(1.0, Color::hex(0x1E293B))
+                    .hover_border(h_border)
+                    .focus_border(f_border)
+                    .focus_ring(f_border)
+                    .on_click(btn_act)
+                    .child(
+                        text("Deploy")
+                            .color(Color::hex(0xFFFFFF))
+                            .hover_color(h_text),
+                    ),
+            );
+
+        tree.build_and_layout(root, 240.0, 120.0, &mut measurer);
+
+        let mut dl_idle = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 240.0, 120.0), None, false, &mut dl_idle);
+        assert_eq!(dl_idle.quads[0].bg_color, start);
+        assert_eq!(dl_idle.quads[0].bg_color_end, end);
+        assert!((dl_idle.quads[0].gradient_angle - 90.0f32.to_radians()).abs() < 0.001);
+
+        let mut dl_hover = DrawList::default();
+        tree.collect_draw_list(
+            Rect::new(0.0, 0.0, 240.0, 120.0),
+            Some(btn_act),
+            false,
+            &mut dl_hover,
+        );
+        assert_eq!(dl_hover.quads[0].border_color, h_border);
+        assert_eq!(dl_hover.texts[0].color, h_text);
+
+        let mut dl_focus = DrawList::default();
+        tree.collect_draw_list_with_focus(
+            Rect::new(0.0, 0.0, 240.0, 120.0),
+            None,
+            Some(btn_act),
+            Color::hex(0xFFFFFF),
+            false,
+            &mut dl_focus,
+        );
+        assert_eq!(dl_focus.quads[0].border_color, f_border);
+        assert!(dl_focus
+            .quads
+            .iter()
+            .any(|q| q.border_color == f_border && q.border_width == 2.0));
     }
 }

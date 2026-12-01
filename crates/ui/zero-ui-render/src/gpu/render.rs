@@ -182,6 +182,11 @@ impl GpuRenderer {
             } else {
                 q.shadow_blur * scale
             };
+            let grad_dir = if q.bg_color_end != q.bg_color {
+                [q.gradient_angle.sin(), q.gradient_angle.cos()]
+            } else {
+                [0.0, 0.0]
+            };
             QuadInstance {
                 rect,
                 bg_color: q.bg_color.to_array(),
@@ -193,6 +198,9 @@ impl GpuRenderer {
                     p2,
                     q.clip_radius * scale,
                 ],
+                bg_color_end: q.bg_color_end.to_array(),
+                grad_dir,
+                _pad: [0.0, 0.0],
             }
         };
 
@@ -237,6 +245,9 @@ impl GpuRenderer {
             border_color: q.border_color.to_array(),
             clip_rect: snap_quad_rect(q.clip_rect, scale),
             params: [0.0, 1.0, 15.0, 0.0],
+            bg_color_end: q.bg_color.to_array(),
+            grad_dir: [0.0, 0.0],
+            _pad: [0.0, 0.0],
         }));
         timings.quad_count = self.quad_scratch.len();
         timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;

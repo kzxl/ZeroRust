@@ -53,6 +53,8 @@ impl Rect {
 pub struct QuadCmd {
     pub rect: Rect,
     pub bg_color: Color,
+    pub bg_color_end: Color,
+    pub gradient_angle: f32,
     pub border_color: Color,
     pub corner_radius: f32,
     pub border_width: f32,

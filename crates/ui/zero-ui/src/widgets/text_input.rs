@@ -436,25 +436,83 @@ fn slice_display(value: &str, password: bool, start_b: usize, end_b: usize) -> S
     }
 }
 
+/// Deep visual style tokens for `z_text_input_styled`.
+#[derive(Debug, Clone, Copy)]
+pub struct InputStyle {
+    pub height: f32,
+    pub px: f32,
+    pub gap: f32,
+    pub corner_radius: f32,
+    pub font_size: f32,
+    pub bg: zero_ui_core::Color,
+    pub hover_bg: Option<zero_ui_core::Color>,
+    pub border_width: f32,
+    pub border_color: zero_ui_core::Color,
+    pub hover_border_color: Option<zero_ui_core::Color>,
+    pub focus_border_color: zero_ui_core::Color,
+    pub focus_ring_color: Option<zero_ui_core::Color>,
+    pub text_color: zero_ui_core::Color,
+    pub placeholder_color: zero_ui_core::Color,
+    pub selection_bg: zero_ui_core::Color,
+    pub caret_color: zero_ui_core::Color,
+}
+
+impl InputStyle {
+    pub const fn standard(theme: &ZTheme) -> Self {
+        Self {
+            height: theme.control_height + 2.0,
+            px: 10.0,
+            gap: 6.0,
+            corner_radius: theme.radius_md,
+            font_size: theme.font_size_md,
+            bg: theme.bg_input,
+            hover_bg: Some(theme.bg_hover),
+            border_width: 1.0,
+            border_color: theme.border_default,
+            hover_border_color: Some(theme.primary_accent),
+            focus_border_color: theme.primary_accent,
+            focus_ring_color: Some(theme.focus_ring),
+            text_color: theme.text_primary,
+            placeholder_color: theme.text_muted,
+            selection_bg: theme.selection_bg,
+            caret_color: theme.primary_accent,
+        }
+    }
+}
+
 pub fn z_text_input_state(
     state: &TextInputState,
     placeholder: &str,
     action: ActionId,
     theme: &ZTheme,
 ) -> Element {
+    let style = InputStyle::standard(theme);
+    z_text_input_styled(state, placeholder, action, None, None, &style, theme)
+}
+
+/// Fully customizable single-line `TextInput` with `leading`/`trailing` widget slots and custom `InputStyle`.
+pub fn z_text_input_styled(
+    state: &TextInputState,
+    placeholder: &str,
+    action: ActionId,
+    leading: Option<Element>,
+    trailing: Option<Element>,
+    style: &InputStyle,
+    _theme: &ZTheme,
+) -> Element {
     let border = if state.focused {
-        theme.primary_accent
+        style.focus_border_color
     } else {
-        theme.border_default
+        style.border_color
     };
 
     let mut box_node = row()
-        .h(30.0)
-        .px(10.0)
-        .rounded(6.0)
-        .bg(theme.bg_input)
-        .hover_bg(theme.bg_hover)
-        .border(1.0, border)
+        .h(style.height)
+        .px(style.px)
+        .gap(style.gap)
+        .rounded(style.corner_radius)
+        .bg(style.bg)
+        .border(style.border_width, border)
         .items_center()
         .cursor(CursorKind::Text)
         .a11y_role(A11yRole::TextInput)
@@ -469,92 +527,145 @@ pub fn z_text_input_state(
         .on_drag(action)
         .clip();
 
+    if let Some(hb) = style.hover_bg {
+        box_node = box_node.hover_bg(hb);
+    }
+    if let Some(hbc) = style.hover_border_color {
+        box_node = box_node.hover_border(hbc);
+    }
+    if let Some(frc) = style.focus_ring_color {
+        box_node = box_node.focus_ring(frc);
+    }
+
+    if let Some(lead) = leading {
+        box_node = box_node.child(lead);
+    }
+
+    let mut inner = row().flex_1().min_w(0.0).h_full().items_center().clip();
+    let caret_h = (style.font_size + 2.5).clamp(12.0, style.height - 4.0);
+
     if state.value.is_empty() && state.preedit.is_empty() && !state.focused {
-        return box_node.child(text(placeholder).font_size(12.5).color(theme.text_muted));
-    }
-
-    let scroll_b = state
-        .value
-        .char_indices()
-        .nth(state.scroll_chars)
-        .map(|(i, _)| i)
-        .unwrap_or(state.value.len());
-
-    if !state.focused {
-        let disp = slice_display(&state.value, state.password, scroll_b, state.value.len());
-        return box_node.child(text(disp).font_size(12.5).color(theme.text_primary));
-    }
-
-    let cur = state.clamp_boundary(state.cursor);
-    if let Some((sel_s, sel_e)) = state.selected_range() {
-        let vis_sel_s = sel_s.max(scroll_b);
-        let vis_sel_e = sel_e.max(scroll_b);
-        if vis_sel_s > scroll_b {
-            let pre = slice_display(&state.value, state.password, scroll_b, vis_sel_s);
-            box_node = box_node.child(text(pre).font_size(12.5).color(theme.text_primary));
-        }
-        if cur >= scroll_b && cur == sel_s {
-            box_node = box_node.child(
-                box_el()
-                    .w(1.5)
-                    .h(15.0)
-                    .no_shrink()
-                    .bg(theme.primary_accent),
-            );
-        }
-        if vis_sel_e > vis_sel_s {
-            let sel_txt = slice_display(&state.value, state.password, vis_sel_s, vis_sel_e);
-            box_node = box_node.child(
-                box_el()
-                    .rounded(2.0)
-                    .bg(theme.selection_bg)
-                    .child(text(sel_txt).font_size(12.5).color(theme.text_primary)),
-            );
-        }
-        if cur >= scroll_b && cur == sel_e {
-            box_node = box_node.child(
-                box_el()
-                    .w(1.5)
-                    .h(15.0)
-                    .no_shrink()
-                    .bg(theme.primary_accent),
-            );
-        }
-        if vis_sel_e < state.value.len() {
-            let post = slice_display(&state.value, state.password, vis_sel_e, state.value.len());
-            box_node = box_node.child(text(post).font_size(12.5).color(theme.text_primary));
-        }
-    } else {
-        if cur > scroll_b {
-            let left = slice_display(&state.value, state.password, scroll_b, cur);
-            box_node = box_node.child(text(left).font_size(12.5).color(theme.text_primary));
-        }
-        if !state.preedit.is_empty() {
-            box_node = box_node.child(
-                box_el()
-                    .rounded(2.0)
-                    .bg(theme.selection_bg)
-                    .child(
-                        text(state.preedit.clone())
-                            .font_size(12.5)
-                            .color(theme.primary_accent),
-                    ),
-            );
-        }
-        box_node = box_node.child(
-            box_el()
-                .w(1.5)
-                .h(15.0)
-                .no_shrink()
-                .bg(theme.primary_accent),
+        inner = inner.child(
+            text(placeholder)
+                .font_size(style.font_size)
+                .color(style.placeholder_color),
         );
-        let right_start = cur.max(scroll_b);
-        if right_start < state.value.len() {
-            let right = slice_display(&state.value, state.password, right_start, state.value.len());
-            box_node = box_node.child(text(right).font_size(12.5).color(theme.text_primary));
+    } else if !state.focused {
+        let scroll_b = state
+            .value
+            .char_indices()
+            .nth(state.scroll_chars)
+            .map(|(i, _)| i)
+            .unwrap_or(state.value.len());
+        let disp = slice_display(&state.value, state.password, scroll_b, state.value.len());
+        inner = inner.child(
+            text(disp)
+                .font_size(style.font_size)
+                .color(style.text_color),
+        );
+    } else {
+        let scroll_b = state
+            .value
+            .char_indices()
+            .nth(state.scroll_chars)
+            .map(|(i, _)| i)
+            .unwrap_or(state.value.len());
+        let cur = state.clamp_boundary(state.cursor);
+        if let Some((sel_s, sel_e)) = state.selected_range() {
+            let vis_sel_s = sel_s.max(scroll_b);
+            let vis_sel_e = sel_e.max(scroll_b);
+            if vis_sel_s > scroll_b {
+                let pre = slice_display(&state.value, state.password, scroll_b, vis_sel_s);
+                inner = inner.child(
+                    text(pre)
+                        .font_size(style.font_size)
+                        .color(style.text_color),
+                );
+            }
+            if cur >= scroll_b && cur == sel_s {
+                inner = inner.child(
+                    box_el()
+                        .w(1.5)
+                        .h(caret_h)
+                        .no_shrink()
+                        .bg(style.caret_color),
+                );
+            }
+            if vis_sel_e > vis_sel_s {
+                let sel_txt = slice_display(&state.value, state.password, vis_sel_s, vis_sel_e);
+                inner = inner.child(
+                    box_el()
+                        .rounded(2.0)
+                        .bg(style.selection_bg)
+                        .child(
+                            text(sel_txt)
+                                .font_size(style.font_size)
+                                .color(style.text_color),
+                        ),
+                );
+            }
+            if cur >= scroll_b && cur == sel_e {
+                inner = inner.child(
+                    box_el()
+                        .w(1.5)
+                        .h(caret_h)
+                        .no_shrink()
+                        .bg(style.caret_color),
+                );
+            }
+            if vis_sel_e < state.value.len() {
+                let post = slice_display(&state.value, state.password, vis_sel_e, state.value.len());
+                inner = inner.child(
+                    text(post)
+                        .font_size(style.font_size)
+                        .color(style.text_color),
+                );
+            }
+        } else {
+            if cur > scroll_b {
+                let left = slice_display(&state.value, state.password, scroll_b, cur);
+                inner = inner.child(
+                    text(left)
+                        .font_size(style.font_size)
+                        .color(style.text_color),
+                );
+            }
+            if !state.preedit.is_empty() {
+                inner = inner.child(
+                    box_el()
+                        .rounded(2.0)
+                        .bg(style.selection_bg)
+                        .child(
+                            text(state.preedit.clone())
+                                .font_size(style.font_size)
+                                .color(style.caret_color),
+                        ),
+                );
+            }
+            inner = inner.child(
+                box_el()
+                    .w(1.5)
+                    .h(caret_h)
+                    .no_shrink()
+                    .bg(style.caret_color),
+            );
+            let right_start = cur.max(scroll_b);
+            if right_start < state.value.len() {
+                let right =
+                    slice_display(&state.value, state.password, right_start, state.value.len());
+                inner = inner.child(
+                    text(right)
+                        .font_size(style.font_size)
+                        .color(style.text_color),
+                );
+            }
         }
     }
 
+    box_node = box_node.child(inner);
+    if let Some(trail) = trailing {
+        box_node = box_node.child(trail);
+    }
     box_node
 }
 

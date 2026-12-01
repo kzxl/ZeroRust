@@ -18,6 +18,8 @@ struct QuadIn {
     @location(2) border_color: vec4<f32>,
     @location(3) clip_rect: vec4<f32>,
     @location(4) params: vec4<f32>, // x = corner_radius, y = border_width, z = border_sides (bw>0) or shadow_blur (bw==0), w = clip_radius
+    @location(5) bg_color_end: vec4<f32>,
+    @location(6) grad_dir: vec2<f32>,
 };
 
 struct QuadOut {
@@ -29,6 +31,8 @@ struct QuadOut {
     @location(4) @interpolate(flat) clip_rect: vec4<f32>,
     @location(5) @interpolate(flat) params: vec4<f32>,
     @location(6) screen_px: vec2<f32>,
+    @location(7) @interpolate(flat) bg_color_end: vec4<f32>,
+    @location(8) @interpolate(flat) grad_dir: vec2<f32>,
 };
 
 fn unit_corner(v_idx: u32) -> vec2<f32> {
@@ -56,6 +60,8 @@ fn vs_quad(in: QuadIn) -> QuadOut {
     out.half_size = in.rect.zw * 0.5;
     out.local_pos = (corner - vec2<f32>(0.5, 0.5)) * in.rect.zw;
     out.bg_color = vec4<f32>(to_output_rgb(in.bg_color.rgb), in.bg_color.a);
+    out.bg_color_end = vec4<f32>(to_output_rgb(in.bg_color_end.rgb), in.bg_color_end.a);
+    out.grad_dir = in.grad_dir;
     out.border_color = vec4<f32>(to_output_rgb(in.border_color.rgb), in.border_color.a);
     out.clip_rect = in.clip_rect;
     out.params = in.params;
@@ -124,12 +130,19 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
         return vec4<f32>(in.bg_color.rgb, final_a);
     }
 
-    var color = in.bg_color;
+    var fill_color = in.bg_color;
+    if (abs(in.grad_dir.x) + abs(in.grad_dir.y) > 0.001) {
+        let norm_p = in.local_pos / max(in.half_size * 2.0, vec2<f32>(1.0, 1.0));
+        let t = clamp(dot(norm_p, in.grad_dir) + 0.5, 0.0, 1.0);
+        fill_color = mix(in.bg_color, in.bg_color_end, t);
+    }
+
+    var color = fill_color;
     if (bw > 0.0 && in.border_color.a > 0.001) {
         let sides = u32(round(in.params.z));
         if (sides == 0u || sides >= 15u) {
             let inner_t = smoothstep(-bw - aa * 0.5, -bw + aa * 0.5, dist);
-            color = mix(in.bg_color, in.border_color, inner_t);
+            color = mix(fill_color, in.border_color, inner_t);
         } else {
             let d_top = in.local_pos.y + in.half_size.y;
             let d_right = in.half_size.x - in.local_pos.x;
@@ -148,7 +161,7 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
             if ((sides & 8u) != 0u) {
                 edge_t = max(edge_t, 1.0 - smoothstep(bw - aa * 0.5, bw + aa * 0.5, d_left));
             }
-            color = mix(in.bg_color, in.border_color, edge_t);
+            color = mix(fill_color, in.border_color, edge_t);
         }
     }
 

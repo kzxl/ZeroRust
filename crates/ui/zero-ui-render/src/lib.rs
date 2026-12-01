@@ -161,6 +161,8 @@ mod tests {
             zero_ui_core::QuadCmd {
                 rect,
                 bg_color: ZTheme::clean_light().bg_card,
+                bg_color_end: zero_ui_core::Color::TRANSPARENT,
+                gradient_angle: 0.0,
                 border_color: zero_ui_core::Color::TRANSPARENT,
                 corner_radius: 0.0,
                 border_width: 0.0,

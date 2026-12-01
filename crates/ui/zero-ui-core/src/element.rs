@@ -496,6 +496,47 @@ impl Element {
         self
     }
 
+    pub fn bg_gradient(mut self, start: Color, end: Color, angle_deg: f32) -> Self {
+        self.style.bg = start;
+        self.style.bg_end = Some(end);
+        self.style.bg_gradient_angle = angle_deg.to_radians();
+        self
+    }
+
+    pub fn hover_border(mut self, c: Color) -> Self {
+        self.style.hover_border_color = Some(c);
+        self
+    }
+
+    pub fn active_border(mut self, c: Color) -> Self {
+        self.style.active_border_color = Some(c);
+        self
+    }
+
+    pub fn focus_border(mut self, c: Color) -> Self {
+        self.style.focus_border_color = Some(c);
+        self
+    }
+
+    pub fn focus_ring(mut self, c: Color) -> Self {
+        self.style.focus_ring_color = Some(c);
+        self
+    }
+
+    pub fn hover_color(mut self, c: Color) -> Self {
+        self.style.hover_text_color = Some(c);
+        self
+    }
+
+    pub fn active_color(mut self, c: Color) -> Self {
+        self.style.active_text_color = Some(c);
+        self
+    }
+
+    pub fn apply<F: FnOnce(Self) -> Self>(self, f: F) -> Self {
+        f(self)
+    }
+
     pub fn zoom_pan(mut self, zoom: f32, pan_x: f32, pan_y: f32) -> Self {
         if let ElementKind::Image {
             zoom: ref mut z,

@@ -256,6 +256,8 @@ impl UiTree {
                 0.0,
                 0,
                 false,
+                false,
+                false,
                 1.0,
                 hovered_action,
                 pressed_action,
@@ -276,6 +278,8 @@ impl UiTree {
         clip_radius: f32,
         parent_z: i16,
         parent_disabled: bool,
+        parent_hovered: bool,
+        parent_pressed: bool,
         parent_opacity: f32,
         hovered_action: Option<ActionId>,
         pressed_action: Option<ActionId>,
@@ -326,6 +330,8 @@ impl UiTree {
                         next_clip_radius,
                         child_z,
                         eff_disabled,
+                        false,
+                        false,
                         eff_opacity,
                         hovered_action,
                         pressed_action,
@@ -339,25 +345,86 @@ impl UiTree {
             return;
         }
 
+        let node_has_interaction = node.on_click.is_some() || node.on_drag.is_some();
         let is_pressed = !eff_disabled
-            && (matches!((node.on_click, pressed_action), (Some(a), Some(b)) if a == b)
-                || matches!((node.on_drag, pressed_action), (Some(a), Some(b)) if a == b));
+            && if node_has_interaction {
+                matches!((node.on_click, pressed_action), (Some(a), Some(b)) if a == b)
+                    || matches!((node.on_drag, pressed_action), (Some(a), Some(b)) if a == b)
+            } else {
+                parent_pressed
+            };
         let is_hovered = !eff_disabled
-            && (matches!((node.on_click, hovered_action), (Some(a), Some(b)) if a == b)
-                || matches!((node.on_drag, hovered_action), (Some(a), Some(b)) if a == b));
-        let mut bg = if is_pressed {
-            node.style
-                .active_bg
-                .or(node.style.hover_bg)
-                .unwrap_or(node.style.bg)
+            && if node_has_interaction {
+                matches!((node.on_click, hovered_action), (Some(a), Some(b)) if a == b)
+                    || matches!((node.on_drag, hovered_action), (Some(a), Some(b)) if a == b)
+            } else {
+                parent_hovered
+            };
+        let is_focused = !eff_disabled
+            && matches!((node.on_click, focused_action), (Some(a), Some(b)) if a == b);
+
+        let (mut bg, mut bg_end, grad_angle) = if is_pressed {
+            if let Some(ab) = node.style.active_bg {
+                (ab, ab, 0.0)
+            } else if let Some(hb) = node.style.hover_bg {
+                (hb, hb, 0.0)
+            } else {
+                (
+                    node.style.bg,
+                    node.style.bg_end.unwrap_or(node.style.bg),
+                    node.style.bg_gradient_angle,
+                )
+            }
         } else if is_hovered {
-            node.style.hover_bg.unwrap_or(node.style.bg)
+            if let Some(hb) = node.style.hover_bg {
+                (hb, hb, 0.0)
+            } else {
+                (
+                    node.style.bg,
+                    node.style.bg_end.unwrap_or(node.style.bg),
+                    node.style.bg_gradient_angle,
+                )
+            }
         } else {
-            node.style.bg
+            (
+                node.style.bg,
+                node.style.bg_end.unwrap_or(node.style.bg),
+                node.style.bg_gradient_angle,
+            )
         };
-        let mut border_color = node.style.border_color;
-        let mut text_color = node.style.text_color;
+
+        let mut border_color = if is_pressed {
+            node.style
+                .active_border_color
+                .or(node.style.hover_border_color)
+                .unwrap_or(node.style.border_color)
+        } else if is_hovered {
+            node.style
+                .hover_border_color
+                .unwrap_or(node.style.border_color)
+        } else if is_focused {
+            node.style
+                .focus_border_color
+                .unwrap_or(node.style.border_color)
+        } else {
+            node.style.border_color
+        };
+
+        let mut text_color = if is_pressed {
+            node.style
+                .active_text_color
+                .or(node.style.hover_text_color)
+                .unwrap_or(node.style.text_color)
+        } else if is_hovered {
+            node.style
+                .hover_text_color
+                .unwrap_or(node.style.text_color)
+        } else {
+            node.style.text_color
+        };
+
         bg.a *= eff_opacity;
+        bg_end.a *= eff_opacity;
         border_color.a *= eff_opacity;
         text_color.a *= eff_opacity;
 
@@ -375,6 +442,8 @@ impl UiTree {
                             rect.h + pad * 2.0,
                         ),
                         bg_color: shadow_color,
+                        bg_color_end: shadow_color,
+                        gradient_angle: 0.0,
                         border_color: Color::TRANSPARENT,
                         corner_radius: node.style.corner_radius,
                         border_width: 0.0,
@@ -389,6 +458,7 @@ impl UiTree {
         }
 
         if bg.a > 0.001
+            || bg_end.a > 0.001
             || (node.style.border_width > 0.0
                 && node.style.border_sides != 0
                 && border_color.a > 0.001)
@@ -397,6 +467,8 @@ impl UiTree {
                 QuadCmd {
                     rect,
                     bg_color: bg,
+                    bg_color_end: bg_end,
+                    gradient_angle: grad_angle,
                     border_color,
                     corner_radius: node.style.corner_radius,
                     border_width: node.style.border_width,
@@ -463,14 +535,15 @@ impl UiTree {
             }
         }
 
-        if matches!((node.on_click, focused_action), (Some(a), Some(b)) if a == b)
-            && focus_ring_color.a > 0.001
-        {
+        let eff_focus_ring = node.style.focus_ring_color.unwrap_or(focus_ring_color);
+        if is_focused && eff_focus_ring.a > 0.001 {
             out.push_quad(
                 QuadCmd {
                     rect: Rect::new(rect.x - 1.0, rect.y - 1.0, rect.w + 2.0, rect.h + 2.0),
                     bg_color: Color::TRANSPARENT,
-                    border_color: focus_ring_color,
+                    bg_color_end: Color::TRANSPARENT,
+                    gradient_angle: 0.0,
+                    border_color: eff_focus_ring,
                     corner_radius: node.style.corner_radius + 1.0,
                     border_width: 2.0,
                     border_sides: BORDER_ALL,
@@ -486,6 +559,8 @@ impl UiTree {
             out.wireframes.push(QuadCmd {
                 rect,
                 bg_color: Color::TRANSPARENT,
+                bg_color_end: Color::TRANSPARENT,
+                gradient_angle: 0.0,
                 border_color: Color::rgba_u8(56, 189, 248, 130),
                 corner_radius: 0.0,
                 border_width: 1.0,
@@ -504,6 +579,8 @@ impl UiTree {
                 next_clip_radius,
                 child_z,
                 eff_disabled,
+                is_hovered,
+                is_pressed,
                 eff_opacity,
                 hovered_action,
                 pressed_action,

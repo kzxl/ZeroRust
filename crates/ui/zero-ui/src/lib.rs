@@ -11,14 +11,16 @@ pub use app::{
 pub use widgets::{
     scroll_offset_from_pointer, slider_value_from_pointer, splitter_size_from_pointer, z_alert,
     z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary, z_button_secondary,
-    z_card, z_checkbox, z_context_menu, z_data_grid, z_data_grid_row, z_divider_h, z_divider_v,
-    z_empty_state, z_error_state, z_histogram_bars, z_icon, z_icon_button, z_kpi_card,
-    z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view, z_scroll_view_interactive,
-    z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
-    z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input,
-    z_text_input_state, z_textarea, z_toast, z_toggle_button, z_tooltip, z_tree_view,
-    z_virtual_table, z_window_titlebar, DataGridColumn, DataGridConfig, MenuItem, SortDirection,
-    StatusTone, TableColumn, TextAreaState, TextInputState, TreeNodeItem, ZIcon,
+    z_card, z_checkbox, z_context_menu, z_data_grid, z_data_grid_row, z_data_grid_row_cells,
+    z_divider_h, z_divider_v, z_empty_state, z_error_state, z_histogram_bars, z_icon,
+    z_icon_button, z_kpi_card, z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view,
+    z_scroll_view_interactive, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
+    z_slider, z_slider_draggable, z_splitter_h, z_splitter_v, z_status_pill, z_switch, z_table_row,
+    z_tabs, z_text_input, z_text_input_state, z_text_input_styled, z_textarea, z_toast,
+    z_toggle_button, z_tooltip, z_tree_view, z_tree_view_custom, z_virtual_table,
+    z_window_titlebar, ButtonStyle, CardStyle, DataGridColumn, DataGridConfig, InputStyle,
+    MenuItem, SortDirection, StatusTone, TableColumn, TextAreaState, TextInputState, TreeNodeItem,
+    ZButton, ZCard, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -729,6 +731,96 @@ mod tests {
 
         let mut dl = DrawList::default();
         tree.collect_draw_list(Rect::new(0.0, 0.0, 800.0, 480.0), None, false, &mut dl);
+        assert!(!dl.quads.is_empty());
+        assert!(!dl.texts.is_empty());
+    }
+
+    #[test]
+    fn c1_custom_builders_styled_input_and_data_slots_layout_cleanly() {
+        let theme = ZTheme::obsidian_dark().with_density(Density::Compact);
+        let cols = [
+            DataGridColumn {
+                title: "Node",
+                width: Some(120.0),
+                mono: true,
+                align: TextAlign::Left,
+                sort_action: None,
+            },
+            DataGridColumn {
+                title: "Status",
+                width: None,
+                mono: false,
+                align: TextAlign::Left,
+                sort_action: None,
+            },
+        ];
+
+        let mut input = TextInputState::default();
+        input.value = "search".to_string();
+        input.set_focused(true);
+
+        let tree_items = [TreeNodeItem {
+            label: "Camera #1",
+            depth: 0,
+            expanded: true,
+            has_children: false,
+            selected: true,
+            badge: Some("OK"),
+            toggle_action: None,
+            select_action: action_id("c1.tree_select"),
+        }];
+
+        let root = ZCard::new(&theme)
+            .title("Custom Station")
+            .subtitle("Compact Density + Slots")
+            .header_action(
+                ZButton::new("Deploy", action_id("c1.deploy"), &theme)
+                    .icon_left(ZIcon::Plus)
+                    .gradient(Color::hex(0x0EA5E9), Color::hex(0x6366F1), 90.0)
+                    .build(),
+            )
+            .child(z_text_input_styled(
+                &input,
+                "Filter",
+                action_id("c1.input"),
+                Some(z_icon(ZIcon::Search, 12.0, theme.text_muted)),
+                Some(z_badge("Ctrl+F", theme.selection_bg, theme.primary_accent)),
+                &InputStyle::standard(&theme),
+                &theme,
+            ))
+            .child(z_data_grid_row_cells(
+                &cols,
+                false,
+                true,
+                28.0,
+                Some(action_id("c1.row")),
+                &theme,
+                |ci, _| match ci {
+                    0 => text("PLC-01").mono().color(theme.text_primary),
+                    _ => z_status_pill("ONLINE", StatusTone::Success, &theme),
+                },
+            ))
+            .child(z_tree_view_custom(&tree_items, &theme, |item| {
+                row()
+                    .flex_1()
+                    .gap(6.0)
+                    .items_center()
+                    .child(text(item.label).color(theme.text_primary))
+                    .child(z_badge("CAM", theme.bg_input, theme.text_secondary))
+            }))
+            .footer(
+                ZButton::new("Close", action_id("c1.close"), &theme)
+                    .variant_ghost(&theme)
+                    .build(),
+            )
+            .build();
+
+        let mut ui = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        ui.build_and_layout(root, 640.0, 480.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        ui.collect_draw_list(Rect::new(0.0, 0.0, 640.0, 480.0), None, false, &mut dl);
         assert!(!dl.quads.is_empty());
         assert!(!dl.texts.is_empty());
     }

@@ -489,8 +489,66 @@ where
         .child(footer)
 }
 
-/// Hierarchical indented tree list for file browsers, BOMs, and hardware device trees.
-pub fn z_tree_view(items: &[TreeNodeItem<'_>], theme: &ZTheme) -> Element {
+/// Renders a single virtualized DataGrid row with custom widget slots per column.
+pub fn z_data_grid_row_cells<F>(
+    columns: &[DataGridColumn<'_>],
+    striped: bool,
+    selected: bool,
+    row_height: f32,
+    row_action: Option<ActionId>,
+    theme: &ZTheme,
+    render_cell: F,
+) -> Element
+where
+    F: Fn(usize, &DataGridColumn<'_>) -> Element,
+{
+    let bg = if selected {
+        theme.selection_bg
+    } else if striped {
+        theme.bg_input
+    } else {
+        theme.bg_card
+    };
+
+    let mut r = row()
+        .w_full()
+        .h(row_height)
+        .px(10.0)
+        .gap(8.0)
+        .bg(bg)
+        .hover_bg(theme.bg_hover)
+        .border_bottom(1.0, theme.border_subtle)
+        .items_center()
+        .clip();
+
+    if let Some(act) = row_action {
+        r = r
+            .active_bg(theme.bg_active)
+            .cursor(CursorKind::Pointer)
+            .on_click(act);
+    }
+
+    for (idx, col_def) in columns.iter().enumerate() {
+        let cell_el = render_cell(idx, col_def);
+        let cell = match col_def.width {
+            Some(w) => row().w(w).no_shrink().clip().items_center().child(cell_el),
+            None => row().flex_1().min_w(0.0).clip().items_center().child(cell_el),
+        };
+        r = r.child(cell);
+    }
+
+    r
+}
+
+/// Hierarchical indented tree list allowing custom row content slots while keeping indentation, toggle chevron, and a11y.
+pub fn z_tree_view_custom<F>(
+    items: &[TreeNodeItem<'_>],
+    theme: &ZTheme,
+    render_content: F,
+) -> Element
+where
+    F: Fn(&TreeNodeItem<'_>) -> Element,
+{
     let mut list = col().w_full().gap(2.0);
     for item in items {
         let mut r = row()
@@ -540,7 +598,17 @@ pub fn z_tree_view(items: &[TreeNodeItem<'_>], theme: &ZTheme) -> Element {
                     .on_click(t_act);
             }
         }
-        r = r.child(chevron).child(
+        r = r.child(chevron).child(render_content(item));
+
+        list = list.child(r);
+    }
+    list
+}
+
+/// Hierarchical indented tree list for file browsers, BOMs, and hardware device trees.
+pub fn z_tree_view(items: &[TreeNodeItem<'_>], theme: &ZTheme) -> Element {
+    z_tree_view_custom(items, theme, |item| {
+        let mut content = row().flex_1().min_w(0.0).gap(4.0).items_center().child(
             text(item.label)
                 .font_size(12.5)
                 .flex_1()
@@ -548,14 +616,11 @@ pub fn z_tree_view(items: &[TreeNodeItem<'_>], theme: &ZTheme) -> Element {
                 .when(item.selected, |t| t.bold().color(theme.primary_accent))
                 .when(!item.selected, |t| t.color(theme.text_primary)),
         );
-
         if let Some(b) = item.badge {
-            r = r.child(text(b).font_size(11.0).mono().color(theme.text_muted));
+            content = content.child(text(b).font_size(11.0).mono().color(theme.text_muted));
         }
-
-        list = list.child(r);
-    }
-    list
+        content
+    })
 }
 
 /// 48-bar GPU histogram scope widget built purely from `row()` + `box_el()`.

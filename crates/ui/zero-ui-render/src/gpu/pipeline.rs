@@ -17,6 +17,9 @@ pub(super) struct QuadInstance {
     pub(super) border_color: [f32; 4],
     pub(super) clip_rect: [f32; 4],
     pub(super) params: [f32; 4],
+    pub(super) bg_color_end: [f32; 4],
+    pub(super) grad_dir: [f32; 2],
+    pub(super) _pad: [f32; 2],
 }
 
 pub struct PipelineBundle {
@@ -142,7 +145,9 @@ pub fn create_pipelines_with_cache(
                     1 => Float32x4,
                     2 => Float32x4,
                     3 => Float32x4,
-                    4 => Float32x4
+                    4 => Float32x4,
+                    5 => Float32x4,
+                    6 => Float32x2
                 ],
             }],
         },
