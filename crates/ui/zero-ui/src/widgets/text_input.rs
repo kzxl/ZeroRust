@@ -1,9 +1,11 @@
 use crate::app::{AppEvent, KeyModifiers};
 use crate::clipboard;
 use winit::keyboard::KeyCode;
-use zero_ui_core::{row, spacer, text, A11yRole, ActionId, Element, ZTheme};
+use zero_ui_core::{box_el, row, text, A11yRole, ActionId, CursorKind, Element, Rect, ZTheme};
 
-/// Stateful UTF-8 single-line text input with caret navigation, Shift selection, Ctrl+A/C/X/V, and IME preedit.
+const MAX_UNDO_STEPS: usize = 64;
+
+/// Stateful UTF-8 single-line text input with caret navigation, word/Shift selection, Undo/Redo, Ctrl+A/C/X/V, and IME preedit.
 #[derive(Debug, Clone, Default)]
 pub struct TextInputState {
     pub value: String,
@@ -11,6 +13,9 @@ pub struct TextInputState {
     pub anchor: Option<usize>,
     pub focused: bool,
     pub preedit: String,
+    pub password: bool,
+    undo_stack: Vec<(String, usize)>,
+    redo_stack: Vec<(String, usize)>,
 }
 
 impl TextInputState {
@@ -25,10 +30,43 @@ impl TextInputState {
     }
 
     pub fn clear(&mut self) {
+        if !self.value.is_empty() {
+            self.push_undo();
+        }
         self.value.clear();
         self.cursor = 0;
         self.anchor = None;
         self.preedit.clear();
+    }
+
+    fn push_undo(&mut self) {
+        if self.undo_stack.len() >= MAX_UNDO_STEPS {
+            self.undo_stack.remove(0);
+        }
+        self.undo_stack.push((self.value.clone(), self.cursor));
+        self.redo_stack.clear();
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some((prev_val, prev_cur)) = self.undo_stack.pop() else {
+            return false;
+        };
+        self.redo_stack.push((self.value.clone(), self.cursor));
+        self.value = prev_val;
+        self.cursor = self.clamp_boundary(prev_cur);
+        self.anchor = None;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some((next_val, next_cur)) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.undo_stack.push((self.value.clone(), self.cursor));
+        self.value = next_val;
+        self.cursor = self.clamp_boundary(next_cur);
+        self.anchor = None;
+        true
     }
 
     #[inline]
@@ -49,11 +87,69 @@ impl TextInputState {
     }
 
     pub fn insert_str(&mut self, s: &str) {
+        self.push_undo();
         self.delete_selection();
         let pos = self.clamp_boundary(self.cursor);
         self.value.insert_str(pos, s);
         self.cursor = pos + s.len();
         self.anchor = None;
+    }
+
+    /// Maps a logical pointer X coordinate inside `rect` to the nearest UTF-8 byte boundary.
+    pub fn hit_char_index(&self, x: f32, rect: Rect) -> usize {
+        let rel_x = (x - (rect.x + 10.0)).max(0.0);
+        let char_pos = (rel_x / 7.0).round() as usize;
+        self.value
+            .char_indices()
+            .nth(char_pos)
+            .map(|(i, _)| i)
+            .unwrap_or(self.value.len())
+    }
+
+    /// Routes pointer click/drag/double-click for `action` as well as keyboard/IME events.
+    pub fn handle_event_for_action(
+        &mut self,
+        action: ActionId,
+        event: &AppEvent,
+        modifiers: KeyModifiers,
+    ) -> bool {
+        match event {
+            AppEvent::PointerDown {
+                action: a,
+                x,
+                rect,
+                ..
+            } if *a == action => {
+                self.set_focused(true);
+                let idx = self.hit_char_index(*x, *rect);
+                self.move_cursor(idx, modifiers.shift);
+                false
+            }
+            AppEvent::PointerDrag {
+                action: a,
+                x,
+                rect,
+                ..
+            } if *a == action => {
+                if self.focused {
+                    let idx = self.hit_char_index(*x, *rect);
+                    self.move_cursor(idx, true);
+                }
+                false
+            }
+            AppEvent::DoubleClick {
+                action: Some(a),
+                ..
+            } if *a == action => {
+                if self.focused && !self.value.is_empty() {
+                    let (s, e) = word_bounds_at(&self.value, self.cursor);
+                    self.anchor = Some(s);
+                    self.cursor = e;
+                }
+                false
+            }
+            _ => self.handle_event(event, modifiers),
+        }
     }
 
     pub fn handle_event(&mut self, event: &AppEvent, modifiers: KeyModifiers) -> bool {
@@ -65,30 +161,50 @@ impl TextInputState {
             AppEvent::KeyPress(code) => match code {
                 KeyCode::Escape => self.set_focused(false),
                 KeyCode::ArrowLeft => {
-                    let prev = prev_char_boundary(&self.value, self.cursor);
+                    let prev = if modifiers.ctrl {
+                        prev_word_boundary(&self.value, self.cursor)
+                    } else {
+                        prev_char_boundary(&self.value, self.cursor)
+                    };
                     self.move_cursor(prev, modifiers.shift);
                 }
                 KeyCode::ArrowRight => {
-                    let next = next_char_boundary(&self.value, self.cursor);
+                    let next = if modifiers.ctrl {
+                        next_word_boundary(&self.value, self.cursor)
+                    } else {
+                        next_char_boundary(&self.value, self.cursor)
+                    };
                     self.move_cursor(next, modifiers.shift);
                 }
                 KeyCode::Home => self.move_cursor(0, modifiers.shift),
                 KeyCode::End => self.move_cursor(self.value.len(), modifiers.shift),
                 KeyCode::Backspace => {
-                    if self.delete_selection() {
-                        changed = true;
+                    if self.selected_range().is_some() {
+                        self.push_undo();
+                        changed = self.delete_selection();
                     } else if self.cursor > 0 {
-                        let prev = prev_char_boundary(&self.value, self.cursor);
+                        self.push_undo();
+                        let prev = if modifiers.ctrl {
+                            prev_word_boundary(&self.value, self.cursor)
+                        } else {
+                            prev_char_boundary(&self.value, self.cursor)
+                        };
                         self.value.replace_range(prev..self.cursor, "");
                         self.cursor = prev;
                         changed = true;
                     }
                 }
                 KeyCode::Delete => {
-                    if self.delete_selection() {
-                        changed = true;
+                    if self.selected_range().is_some() {
+                        self.push_undo();
+                        changed = self.delete_selection();
                     } else if self.cursor < self.value.len() {
-                        let next = next_char_boundary(&self.value, self.cursor);
+                        self.push_undo();
+                        let next = if modifiers.ctrl {
+                            next_word_boundary(&self.value, self.cursor)
+                        } else {
+                            next_char_boundary(&self.value, self.cursor)
+                        };
                         self.value.replace_range(self.cursor..next, "");
                         changed = true;
                     }
@@ -98,15 +214,20 @@ impl TextInputState {
                     self.cursor = self.value.len();
                 }
                 KeyCode::KeyC if modifiers.ctrl => {
-                    if let Some(sel) = self.selected_text() {
-                        let _ = clipboard::set_text(sel);
+                    if !self.password {
+                        if let Some(sel) = self.selected_text() {
+                            let _ = clipboard::set_text(sel);
+                        }
                     }
                 }
                 KeyCode::KeyX if modifiers.ctrl => {
-                    if let Some(sel) = self.selected_text() {
-                        let _ = clipboard::set_text(sel);
-                        if self.delete_selection() {
-                            changed = true;
+                    if !self.password {
+                        if let Some(sel) = self.selected_text().map(str::to_string) {
+                            let _ = clipboard::set_text(&sel);
+                            self.push_undo();
+                            if self.delete_selection() {
+                                changed = true;
+                            }
                         }
                     }
                 }
@@ -119,6 +240,15 @@ impl TextInputState {
                             changed = true;
                         }
                     }
+                }
+                KeyCode::KeyZ if modifiers.ctrl && modifiers.shift => {
+                    changed = self.redo();
+                }
+                KeyCode::KeyZ if modifiers.ctrl => {
+                    changed = self.undo();
+                }
+                KeyCode::KeyY if modifiers.ctrl => {
+                    changed = self.redo();
                 }
                 _ => {}
             },
@@ -189,6 +319,79 @@ fn next_char_boundary(s: &str, idx: usize) -> usize {
     s[p..].chars().next().map(|c| p + c.len_utf8()).unwrap_or(p)
 }
 
+fn prev_word_boundary(s: &str, idx: usize) -> usize {
+    let mut p = idx.min(s.len());
+    while p > 0 && !s.is_char_boundary(p) {
+        p -= 1;
+    }
+    let mut iter = s[..p].char_indices().rev().peekable();
+    while let Some(&(_, ch)) = iter.peek() {
+        if ch.is_whitespace() {
+            iter.next();
+        } else {
+            break;
+        }
+    }
+    let mut out = 0usize;
+    for (i, ch) in iter {
+        if ch.is_whitespace() {
+            break;
+        }
+        out = i;
+    }
+    out
+}
+
+fn next_word_boundary(s: &str, idx: usize) -> usize {
+    let mut p = idx.min(s.len());
+    while p < s.len() && !s.is_char_boundary(p) {
+        p += 1;
+    }
+    let mut seen_non_ws = false;
+    for (rel, ch) in s[p..].char_indices() {
+        if ch.is_whitespace() {
+            if seen_non_ws {
+                return p + rel;
+            }
+        } else {
+            seen_non_ws = true;
+        }
+    }
+    s.len()
+}
+
+fn word_bounds_at(s: &str, idx: usize) -> (usize, usize) {
+    let mut p = idx.min(s.len());
+    while p > 0 && !s.is_char_boundary(p) {
+        p -= 1;
+    }
+    let is_word = |c: char| !c.is_whitespace();
+    let mut start = 0usize;
+    for (i, ch) in s[..p].char_indices().rev() {
+        if !is_word(ch) {
+            start = i + ch.len_utf8();
+            break;
+        }
+    }
+    let mut end = s.len();
+    for (rel, ch) in s[p..].char_indices() {
+        if !is_word(ch) {
+            end = p + rel;
+            break;
+        }
+    }
+    (start, end)
+}
+
+#[inline]
+fn slice_display(value: &str, password: bool, start_b: usize, end_b: usize) -> String {
+    if !password {
+        value[start_b..end_b].to_string()
+    } else {
+        "•".repeat(value[start_b..end_b].chars().count())
+    }
+}
+
 pub fn z_text_input_state(
     state: &TextInputState,
     placeholder: &str,
@@ -201,51 +404,101 @@ pub fn z_text_input_state(
         theme.border_default
     };
 
-    let (display, fg) = if state.value.is_empty() && state.preedit.is_empty() && !state.focused {
-        (placeholder.to_string(), theme.text_muted)
-    } else if state.focused {
-        let cur = state.clamp_boundary(state.cursor);
-        let (left, right) = state.value.split_at(cur);
-        let rendered = if state.preedit.is_empty() {
-            format!("{left}|{right}")
-        } else {
-            format!("{left}[{}]|{right}", state.preedit)
-        };
-        (rendered, theme.text_primary)
-    } else {
-        (state.value.clone(), theme.text_primary)
-    };
-
     let mut box_node = row()
         .h(30.0)
         .px(10.0)
         .rounded(6.0)
-        .bg(if state.selected_range().is_some() && state.focused {
-            theme.selection_bg
-        } else {
-            theme.bg_input
-        })
+        .bg(theme.bg_input)
         .hover_bg(theme.bg_hover)
         .border(1.0, border)
         .items_center()
+        .cursor(CursorKind::Text)
         .a11y_role(A11yRole::TextInput)
         .a11y_label(placeholder)
-        .a11y_value(state.value.clone())
+        .a11y_value(if state.password {
+            "•".repeat(state.value.chars().count())
+        } else {
+            state.value.clone()
+        })
         .a11y_focused(state.focused)
         .on_click(action)
-        .clip()
-        .child(text(display).font_size(12.5).color(fg));
+        .on_drag(action)
+        .clip();
 
-    if let Some((a, b)) = state.selected_range() {
-        if state.focused && b > a {
-            box_node = box_node.child(spacer()).child(
-                text(format!("{}sel", state.value[a..b].chars().count()))
-                    .font_size(10.5)
-                    .mono()
-                    .color(theme.primary_accent),
+    if state.value.is_empty() && state.preedit.is_empty() && !state.focused {
+        return box_node.child(text(placeholder).font_size(12.5).color(theme.text_muted));
+    }
+
+    if !state.focused {
+        let disp = slice_display(&state.value, state.password, 0, state.value.len());
+        return box_node.child(text(disp).font_size(12.5).color(theme.text_primary));
+    }
+
+    let cur = state.clamp_boundary(state.cursor);
+    if let Some((sel_s, sel_e)) = state.selected_range() {
+        if sel_s > 0 {
+            let pre = slice_display(&state.value, state.password, 0, sel_s);
+            box_node = box_node.child(text(pre).font_size(12.5).color(theme.text_primary));
+        }
+        let sel_txt = slice_display(&state.value, state.password, sel_s, sel_e);
+        if cur == sel_s {
+            box_node = box_node.child(
+                box_el()
+                    .w(1.5)
+                    .h(15.0)
+                    .no_shrink()
+                    .bg(theme.primary_accent),
             );
         }
+        box_node = box_node.child(
+            box_el()
+                .rounded(2.0)
+                .bg(theme.selection_bg)
+                .child(text(sel_txt).font_size(12.5).color(theme.text_primary)),
+        );
+        if cur == sel_e {
+            box_node = box_node.child(
+                box_el()
+                    .w(1.5)
+                    .h(15.0)
+                    .no_shrink()
+                    .bg(theme.primary_accent),
+            );
+        }
+        if sel_e < state.value.len() {
+            let post = slice_display(&state.value, state.password, sel_e, state.value.len());
+            box_node = box_node.child(text(post).font_size(12.5).color(theme.text_primary));
+        }
+    } else {
+        if cur > 0 {
+            let left = slice_display(&state.value, state.password, 0, cur);
+            box_node = box_node.child(text(left).font_size(12.5).color(theme.text_primary));
+        }
+        if !state.preedit.is_empty() {
+            box_node = box_node.child(
+                box_el()
+                    .rounded(2.0)
+                    .bg(theme.selection_bg)
+                    .child(
+                        text(state.preedit.clone())
+                            .font_size(12.5)
+                            .color(theme.primary_accent),
+                    ),
+            );
+        }
+        box_node = box_node.child(
+            box_el()
+                .w(1.5)
+                .h(15.0)
+                .no_shrink()
+                .bg(theme.primary_accent),
+        );
+        if cur < state.value.len() {
+            let right = slice_display(&state.value, state.password, cur, state.value.len());
+            box_node = box_node.child(text(right).font_size(12.5).color(theme.text_primary));
+        }
     }
+
     box_node
 }
 
@@ -261,20 +514,7 @@ pub fn z_text_input(
     } else {
         theme.border_default
     };
-    let display = if value.is_empty() && !focused {
-        placeholder.to_string()
-    } else if focused {
-        format!("{value}|")
-    } else {
-        value.to_string()
-    };
-    let fg = if value.is_empty() && !focused {
-        theme.text_muted
-    } else {
-        theme.text_primary
-    };
-
-    row()
+    let mut node = row()
         .h(30.0)
         .px(10.0)
         .rounded(6.0)
@@ -282,11 +522,30 @@ pub fn z_text_input(
         .hover_bg(theme.bg_hover)
         .border(1.0, border)
         .items_center()
+        .cursor(CursorKind::Text)
         .a11y_role(A11yRole::TextInput)
         .a11y_label(placeholder)
         .a11y_value(value)
         .a11y_focused(focused)
         .on_click(action)
-        .clip()
-        .child(text(display).font_size(12.5).color(fg))
+        .on_drag(action)
+        .clip();
+
+    if value.is_empty() && !focused {
+        node = node.child(text(placeholder).font_size(12.5).color(theme.text_muted));
+    } else {
+        if !value.is_empty() {
+            node = node.child(text(value).font_size(12.5).color(theme.text_primary));
+        }
+        if focused {
+            node = node.child(
+                box_el()
+                    .w(1.5)
+                    .h(15.0)
+                    .no_shrink()
+                    .bg(theme.primary_accent),
+            );
+        }
+    }
+    node
 }

@@ -1,6 +1,8 @@
 use crate::a11y::{A11yProps, A11yRole};
 use crate::draw::ImageHandle;
-use crate::style::{Align, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style};
+use crate::style::{
+    Align, CursorKind, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style,
+};
 use crate::theme::Color;
 use std::borrow::Cow;
 
@@ -9,6 +11,7 @@ pub type ActionId = u64;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageFit {
     Contain,
+    ContainTight,
     Cover,
 }
 
@@ -19,6 +22,7 @@ pub struct ImageTransform {
     pub flip_v: bool,
     pub nearest: bool,
     pub pixel_grid: bool,
+    pub checkerboard: bool,
 }
 
 impl ImageTransform {
@@ -63,6 +67,7 @@ impl ImageTransform {
             | ((self.flip_v as u32) << 4)
             | ((self.nearest as u32) << 5)
             | ((self.pixel_grid as u32) << 6)
+            | ((self.checkerboard as u32) << 7)
     }
 }
 
@@ -89,11 +94,13 @@ pub struct Element {
     pub kind: ElementKind,
     pub children: Vec<Element>,
     pub on_click: Option<ActionId>,
+    pub on_drag: Option<ActionId>,
     pub tag: Option<&'static str>,
     pub memo_key: Option<u64>,
     pub a11y: Option<Box<A11yProps>>,
     pub stop_pointer: bool,
     pub focus_trap: bool,
+    pub disabled: bool,
 }
 
 impl Element {
@@ -104,11 +111,13 @@ impl Element {
             kind,
             children: Vec::new(),
             on_click: None,
+            on_drag: None,
             tag: None,
             memo_key: None,
             a11y: None,
             stop_pointer: false,
             focus_trap: false,
+            disabled: false,
         }
     }
 
@@ -196,6 +205,16 @@ impl Element {
         self
     }
 
+    pub fn active_bg(mut self, c: Color) -> Self {
+        self.style.active_bg = Some(c);
+        self
+    }
+
+    pub fn cursor(mut self, c: CursorKind) -> Self {
+        self.style.cursor = Some(c);
+        self
+    }
+
     pub fn border(mut self, width: f32, color: Color) -> Self {
         self.style.border_width = width;
         self.style.border_color = color;
@@ -268,6 +287,19 @@ impl Element {
         self
     }
 
+    pub fn on_drag(mut self, action: ActionId) -> Self {
+        self.on_drag = Some(action);
+        if self.id.is_none() {
+            self.id = Some(action);
+        }
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
     pub fn tag(mut self, tag: &'static str) -> Self {
         self.tag = Some(tag);
         self
@@ -318,6 +350,17 @@ impl Element {
         } = self.kind
         {
             *t = transform;
+        }
+        self
+    }
+
+    pub fn fit(mut self, fit: ImageFit) -> Self {
+        if let ElementKind::Image {
+            fit: ref mut f,
+            ..
+        } = self.kind
+        {
+            *f = fit;
         }
         self
     }

@@ -91,6 +91,13 @@ impl ZApplication for ZViewMiniApp {
                 self.viewport.pan.0 += dx;
                 self.viewport.pan.1 += dy;
             }
+            AppEvent::DoubleClick { action: None, .. } => {
+                if (self.viewport.zoom - 1.0).abs() < 0.05 {
+                    self.handle_action(ACT_ZOOM_100, ctx);
+                } else {
+                    self.handle_action(ACT_ZOOM_FIT, ctx);
+                }
+            }
             AppEvent::KeyPress(key) => match key {
                 KeyCode::ArrowRight | KeyCode::Space => self.step_folder(1, ctx),
                 KeyCode::ArrowLeft | KeyCode::Backspace => self.step_folder(-1, ctx),
@@ -101,12 +108,7 @@ impl ZApplication for ZViewMiniApp {
                 KeyCode::Minus => self.handle_action(ACT_ZOOM_OUT, ctx),
                 _ => {}
             },
-            AppEvent::TextInput(_)
-            | AppEvent::ImePreedit { .. }
-            | AppEvent::ImeCommit(_)
-            | AppEvent::FrameRendered { .. }
-            | AppEvent::MouseMove { .. }
-            | AppEvent::Wake => {}
+            _ => {}
         }
     }
 

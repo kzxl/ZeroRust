@@ -58,6 +58,9 @@ fn build_accesskit_node(
     if let Some(num) = item.numeric_value {
         node.set_numeric_value(num);
     }
+    if item.disabled {
+        node.set_disabled();
+    }
     if !item.children.is_empty() {
         node.set_children(item.children.iter().copied().map(NodeId).collect::<Vec<_>>());
     }

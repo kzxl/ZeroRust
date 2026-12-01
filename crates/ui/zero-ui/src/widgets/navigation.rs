@@ -1,5 +1,6 @@
 use zero_ui_core::{
-    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, Element, ZTheme,
+    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, CursorKind, Element,
+    Rect, ZTheme,
 };
 
 pub fn z_divider_v(theme: &ZTheme) -> Element {
@@ -150,11 +151,58 @@ pub fn z_breadcrumb(segments: &[(&str, Option<ActionId>)], theme: &ZTheme) -> El
     bar
 }
 
+#[inline]
+pub fn scroll_offset_from_pointer(
+    y: f32,
+    track_rect: Rect,
+    viewport_h: f32,
+    content_h: f32,
+) -> f32 {
+    let vh = viewport_h.max(32.0);
+    let ch = content_h.max(vh);
+    let max_scroll = (ch - vh).max(0.0);
+    if max_scroll <= 0.5 || track_rect.h <= 1.0 {
+        return 0.0;
+    }
+    let ratio = ((y - track_rect.y) / track_rect.h).clamp(0.0, 1.0);
+    (max_scroll * ratio).clamp(0.0, max_scroll)
+}
+
 /// Clipped scrollable viewport with proportional scrollbar thumb indicator.
 pub fn z_scroll_view(
     viewport_height: f32,
     content_height: f32,
     scroll_y: f32,
+    content: Element,
+    theme: &ZTheme,
+) -> Element {
+    build_scroll_view(viewport_height, content_height, scroll_y, None, content, theme)
+}
+
+/// Clipped scrollable viewport with interactive draggable scrollbar track.
+pub fn z_scroll_view_interactive(
+    viewport_height: f32,
+    content_height: f32,
+    scroll_y: f32,
+    track_action: ActionId,
+    content: Element,
+    theme: &ZTheme,
+) -> Element {
+    build_scroll_view(
+        viewport_height,
+        content_height,
+        scroll_y,
+        Some(track_action),
+        content,
+        theme,
+    )
+}
+
+fn build_scroll_view(
+    viewport_height: f32,
+    content_height: f32,
+    scroll_y: f32,
+    track_action: Option<ActionId>,
     content: Element,
     theme: &ZTheme,
 ) -> Element {
@@ -180,6 +228,12 @@ pub fn z_scroll_view(
         .p(1.0)
         .rounded(4.0)
         .bg(theme.bg_input);
+    if let Some(act) = track_action {
+        track = track
+            .on_drag(act)
+            .on_click(act)
+            .cursor(CursorKind::Pointer);
+    }
     if has_overflow {
         if thumb_top > 0.5 {
             track = track.child(box_el().w(6.0).h(thumb_top));

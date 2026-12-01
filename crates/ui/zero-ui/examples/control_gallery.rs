@@ -1,11 +1,11 @@
 use zero_ui::{
-    col, row, run, run_headless_smoke_test, spacer, text, z_alert, z_badge, z_breadcrumb,
-    z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_card, z_checkbox,
-    z_divider_h, z_empty_state, z_icon_button, z_kpi_card, z_list_item, z_progress_bar,
-    z_radio_group, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider,
-    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input_state, z_virtual_table, ActionId,
-    AppEvent, Element, KeyCode, StatusTone, TableColumn, TextInputState, UiContext, ZApplication,
-    ZTheme,
+    col, row, run, run_headless_smoke_test, slider_value_from_pointer, spacer, text, z_alert,
+    z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary, z_button_secondary,
+    z_card, z_checkbox, z_divider_h, z_empty_state, z_icon_button, z_kpi_card, z_list_item,
+    z_progress_bar, z_radio_group, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
+    z_slider_draggable, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input_state,
+    z_virtual_table, ActionId, AppEvent, Element, KeyCode, StatusTone, TableColumn, TextInputState,
+    UiContext, ZApplication, ZTheme,
 };
 
 const ACT_NAV_CONTROLS: ActionId = 1;
@@ -30,6 +30,7 @@ const ACT_SEG_2: ActionId = 19;
 const ACT_CLEAR_FILTER: ActionId = 20;
 const ACT_GRID_SCROLL_UP: ActionId = 21;
 const ACT_GRID_SCROLL_DN: ActionId = 22;
+const ACT_SLIDER_TRACK: ActionId = 23;
 const ACT_GRID_ROW_BASE: ActionId = 10_000;
 
 struct InventoryItem {
@@ -138,8 +139,7 @@ impl ZApplication for ControlGalleryApp {
                     };
                 }
                 ACT_SEARCH_FOCUS => {
-                    let next = !self.search_input.focused;
-                    self.search_input.set_focused(next);
+                    self.search_input.set_focused(true);
                 }
                 ACT_TOGGLE_CHECK => {
                     self.auto_cache = !self.auto_cache;
@@ -176,6 +176,36 @@ impl ZApplication for ControlGalleryApp {
                 }
                 _ => self.last_action_msg = format!("Triggered action #{id}"),
             },
+            AppEvent::PointerDown {
+                action: ACT_SLIDER_TRACK,
+                x,
+                rect,
+                ..
+            }
+            | AppEvent::PointerDrag {
+                action: ACT_SLIDER_TRACK,
+                x,
+                rect,
+                ..
+            } => {
+                self.quality = slider_value_from_pointer(x, rect, 0.0, 100.0);
+            }
+            AppEvent::PointerDown {
+                action: ACT_SEARCH_FOCUS,
+                ..
+            }
+            | AppEvent::PointerDrag {
+                action: ACT_SEARCH_FOCUS,
+                ..
+            }
+            | AppEvent::DoubleClick {
+                action: Some(ACT_SEARCH_FOCUS),
+                ..
+            } => {
+                let _ = self
+                    .search_input
+                    .handle_event_for_action(ACT_SEARCH_FOCUS, &event, ctx.modifiers);
+            }
             AppEvent::KeyPress(_) | AppEvent::TextInput(_) | AppEvent::ImePreedit { .. } | AppEvent::ImeCommit(_) => {
                 if self.search_input.focused {
                     if self.search_input.handle_event(&event, ctx.modifiers) {
@@ -397,11 +427,12 @@ impl ControlGalleryApp {
                         ))
                         .child(z_checkbox("Enable persistent glyph atlas", self.auto_cache, ACT_TOGGLE_CHECK, t))
                         .child(z_switch("Real-time telemetry stream", self.telemetry_enabled, ACT_TOGGLE_SWITCH, t))
-                        .child(z_slider(
+                        .child(z_slider_draggable(
                             "Render Scale (%)",
                             self.quality,
                             0.0,
                             100.0,
+                            ACT_SLIDER_TRACK,
                             ACT_SLIDER_DEC,
                             ACT_SLIDER_INC,
                             t,

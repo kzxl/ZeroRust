@@ -1,4 +1,4 @@
-use zero_ui_core::{box_el, row, text, A11yRole, ActionId, Color, Element, ZTheme};
+use zero_ui_core::{box_el, row, text, A11yRole, ActionId, Color, CursorKind, Element, ZTheme};
 
 fn darken(c: Color, factor: f32) -> Color {
     Color {
@@ -16,6 +16,8 @@ pub fn z_button_primary(label: &str, action: ActionId, theme: &ZTheme) -> Elemen
         .rounded(6.0)
         .bg(theme.primary_accent)
         .hover_bg(darken(theme.primary_accent, 0.88))
+        .active_bg(darken(theme.primary_accent, 0.76))
+        .cursor(CursorKind::Pointer)
         .items_center()
         .justify_center()
         .a11y_role(A11yRole::Button)
@@ -36,6 +38,8 @@ pub fn z_button_secondary(label: &str, action: ActionId, theme: &ZTheme) -> Elem
         .rounded(6.0)
         .bg(theme.bg_card)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(1.0, theme.border_default)
         .items_center()
         .justify_center()
@@ -52,6 +56,8 @@ pub fn z_button_danger(label: &str, action: ActionId, theme: &ZTheme) -> Element
         .rounded(6.0)
         .bg(theme.danger)
         .hover_bg(darken(theme.danger, 0.86))
+        .active_bg(darken(theme.danger, 0.74))
+        .cursor(CursorKind::Pointer)
         .items_center()
         .justify_center()
         .a11y_role(A11yRole::Button)
@@ -72,6 +78,8 @@ pub fn z_button_ghost(label: &str, action: ActionId, theme: &ZTheme) -> Element 
         .rounded(6.0)
         .bg(Color::TRANSPARENT)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(1.0, Color::TRANSPARENT)
         .items_center()
         .justify_center()
@@ -93,6 +101,8 @@ pub fn z_toggle_button(label: &str, active: bool, action: ActionId, theme: &ZThe
         .rounded(6.0)
         .bg(bg)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(1.0, border)
         .items_center()
         .justify_center()
@@ -115,6 +125,8 @@ pub fn z_icon_button(symbol: &str, active: bool, action: ActionId, theme: &ZThem
         .rounded(6.0)
         .bg(bg)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .border(1.0, border)
         .items_center()
         .justify_center()
@@ -158,6 +170,8 @@ pub fn z_segmented_control(
                 .rounded(4.0)
                 .bg(bg)
                 .hover_bg(theme.bg_hover)
+                .active_bg(theme.bg_active)
+                .cursor(CursorKind::Pointer)
                 .border(1.0, border)
                 .items_center()
                 .justify_center()

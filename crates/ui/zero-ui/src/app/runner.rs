@@ -8,9 +8,23 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
-use winit::window::{Window, WindowId};
-use zero_ui_core::{ActionId, DrawList, Rect, UiTree, ZTheme};
+use winit::window::{CursorIcon, Window, WindowId};
+use zero_ui_core::{ActionId, CursorKind, DrawList, Rect, UiTree, ZTheme};
 use zero_ui_render::{GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
+
+#[inline]
+fn map_winit_cursor(c: CursorKind) -> CursorIcon {
+    match c {
+        CursorKind::Default => CursorIcon::Default,
+        CursorKind::Pointer => CursorIcon::Pointer,
+        CursorKind::Text => CursorIcon::Text,
+        CursorKind::Grab => CursorIcon::Grab,
+        CursorKind::Grabbing => CursorIcon::Grabbing,
+        CursorKind::EwResize => CursorIcon::EwResize,
+        CursorKind::NsResize => CursorIcon::NsResize,
+        CursorKind::NotAllowed => CursorIcon::NotAllowed,
+    }
+}
 
 pub(super) enum UserEvent {
     AccessKit(accesskit_winit::Event),
@@ -46,6 +60,10 @@ struct RunnerState<A: ZApplication> {
     draw_list: DrawList,
     cursor_pos: (f32, f32),
     hovered_action: Option<ActionId>,
+    pressed_action: Option<ActionId>,
+    captured_drag: Option<(ActionId, Rect)>,
+    last_cursor: CursorKind,
+    last_click: Option<(Instant, (f32, f32), Option<ActionId>)>,
     dragging: bool,
     last_drag_pos: (f32, f32),
     last_frame_at: Instant,
@@ -128,6 +146,14 @@ impl<A: ZApplication> RunnerState<A> {
         }
         if let (Some(win), Some(t)) = (&self.window, self.ctx.pending_title.take()) {
             win.set_title(&t);
+        }
+        if let (Some(win), Some(fs)) = (&self.window, self.ctx.pending_fullscreen.take()) {
+            let mode = if fs {
+                Some(winit::window::Fullscreen::Borderless(None))
+            } else {
+                None
+            };
+            win.set_fullscreen(mode);
         }
     }
 
@@ -291,7 +317,25 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 self.cursor_pos = (lx, ly);
                 self.ctx.cursor_pos = (lx, ly);
 
-                if self.dragging {
+                if let Some((drag_act, rect)) = self.captured_drag {
+                    let dx = lx - self.last_drag_pos.0;
+                    let dy = ly - self.last_drag_pos.1;
+                    self.last_drag_pos = (lx, ly);
+                    self.app.update(
+                        AppEvent::PointerDrag {
+                            action: drag_act,
+                            x: lx,
+                            y: ly,
+                            dx,
+                            dy,
+                            rect,
+                        },
+                        &mut self.ctx,
+                    );
+                    self.flush_gpu_resources();
+                    self.layout_dirty = true;
+                    self.request_redraw();
+                } else if self.dragging {
                     let dx = lx - self.last_drag_pos.0;
                     let dy = ly - self.last_drag_pos.1;
                     self.last_drag_pos = (lx, ly);
@@ -300,9 +344,17 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                     self.layout_dirty = true;
                     self.request_redraw();
                 } else {
-                    let new_hover = self.tree.hit_test(lx, ly);
+                    let hit = self.tree.hit_test_detail(lx, ly);
+                    let new_hover = hit.and_then(|h| if h.disabled { None } else { h.action });
                     let hover_changed = new_hover != self.hovered_action;
                     self.hovered_action = new_hover;
+                    let cursor_kind = hit.map(|h| h.cursor).unwrap_or(CursorKind::Default);
+                    if cursor_kind != self.last_cursor {
+                        self.last_cursor = cursor_kind;
+                        if let Some(ref win) = self.window {
+                            win.set_cursor(map_winit_cursor(cursor_kind));
+                        }
+                    }
                     if self.ctx.track_mouse_move {
                         self.app
                             .update(AppEvent::MouseMove { x: lx, y: ly }, &mut self.ctx);
@@ -315,26 +367,124 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if button == MouseButton::Left {
+                let (lx, ly) = self.cursor_pos;
+                if button == MouseButton::Right && state == ElementState::Pressed {
+                    let action = self.tree.hit_test(lx, ly);
+                    self.app
+                        .update(AppEvent::RightClick { action, x: lx, y: ly }, &mut self.ctx);
+                    self.flush_gpu_resources();
+                    self.layout_dirty = true;
+                    self.a11y_dirty = true;
+                    self.request_redraw();
+                } else if button == MouseButton::Left {
                     match state {
                         ElementState::Pressed => {
-                            if let Some(action) =
-                                self.tree.hit_test(self.cursor_pos.0, self.cursor_pos.1)
-                            {
-                                self.ctx.focused_action = Some(action);
-                                self.app.update(AppEvent::Click(action), &mut self.ctx);
+                            let hit = self.tree.hit_test_detail(lx, ly);
+                            let now = Instant::now();
+                            let click_action =
+                                hit.and_then(|h| if h.disabled { None } else { h.action });
+                            let is_double = self.last_click.is_some_and(|(t, (px, py), prev_act)| {
+                                now.duration_since(t) <= std::time::Duration::from_millis(400)
+                                    && (lx - px).hypot(ly - py) <= 6.0
+                                    && prev_act == click_action
+                            });
+                            self.last_click = if is_double {
+                                None
+                            } else {
+                                Some((now, (lx, ly), click_action))
+                            };
+
+                            if let Some(h) = hit.filter(|h| {
+                                !h.disabled && (h.action.is_some() || h.drag_action.is_some())
+                            }) {
+                                self.ctx.focused_action = h.action.or(h.drag_action);
+                                if let Some(d_act) = h.drag_action {
+                                    self.captured_drag = Some((d_act, h.rect));
+                                    self.last_drag_pos = (lx, ly);
+                                    self.app.update(
+                                        AppEvent::PointerDown {
+                                            action: d_act,
+                                            x: lx,
+                                            y: ly,
+                                            rect: h.rect,
+                                        },
+                                        &mut self.ctx,
+                                    );
+                                } else if let Some(act) = h.action {
+                                    self.app.update(
+                                        AppEvent::PointerDown {
+                                            action: act,
+                                            x: lx,
+                                            y: ly,
+                                            rect: h.rect,
+                                        },
+                                        &mut self.ctx,
+                                    );
+                                }
+                                self.pressed_action = h.action;
+                                if is_double {
+                                    self.app.update(
+                                        AppEvent::DoubleClick {
+                                            action: h.action,
+                                            x: lx,
+                                            y: ly,
+                                        },
+                                        &mut self.ctx,
+                                    );
+                                }
                                 self.flush_gpu_resources();
                                 self.layout_dirty = true;
                                 self.a11y_dirty = true;
                                 self.request_redraw();
+                            } else if hit.is_some_and(|h| h.disabled) {
+                                self.pressed_action = None;
                             } else {
                                 self.ctx.focused_action = None;
+                                self.pressed_action = None;
                                 self.dragging = true;
-                                self.last_drag_pos = self.cursor_pos;
+                                self.last_drag_pos = (lx, ly);
+                                if is_double {
+                                    self.app.update(
+                                        AppEvent::DoubleClick {
+                                            action: None,
+                                            x: lx,
+                                            y: ly,
+                                        },
+                                        &mut self.ctx,
+                                    );
+                                    self.layout_dirty = true;
+                                }
+                                self.request_redraw();
                             }
                         }
                         ElementState::Released => {
+                            let mut needs_redraw = false;
+                            if let Some((d_act, rect)) = self.captured_drag.take() {
+                                self.app.update(
+                                    AppEvent::PointerUp {
+                                        action: d_act,
+                                        x: lx,
+                                        y: ly,
+                                        rect,
+                                    },
+                                    &mut self.ctx,
+                                );
+                                self.layout_dirty = true;
+                                needs_redraw = true;
+                            }
+                            if let Some(p_act) = self.pressed_action.take() {
+                                if self.tree.hit_test(lx, ly) == Some(p_act) {
+                                    self.app.update(AppEvent::Click(p_act), &mut self.ctx);
+                                    self.layout_dirty = true;
+                                    self.a11y_dirty = true;
+                                }
+                                needs_redraw = true;
+                            }
                             self.dragging = false;
+                            if needs_redraw {
+                                self.flush_gpu_resources();
+                                self.request_redraw();
+                            }
                         }
                     }
                 }
@@ -397,6 +547,21 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                         } else if code == KeyCode::Tab {
                             self.cycle_focus(self.ctx.modifiers.shift);
                             self.a11y_dirty = true;
+                        } else if (code == KeyCode::Enter || code == KeyCode::Space)
+                            && !self.ctx.modifiers.ctrl
+                            && !self.ctx.modifiers.alt
+                            && !self.ctx.modifiers.super_key
+                            && self
+                                .ctx
+                                .focused_action
+                                .is_some_and(|act| !self.tree.is_text_input_action(act))
+                        {
+                            if let Some(focused) = self.ctx.focused_action {
+                                self.app.update(AppEvent::Click(focused), &mut self.ctx);
+                                self.flush_gpu_resources();
+                                self.layout_dirty = true;
+                                self.a11y_dirty = true;
+                            }
                         } else {
                             self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
                             if !self.ctx.modifiers.ctrl
@@ -459,9 +624,10 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
                 }
 
                 let t_collect = Instant::now();
-                self.tree.collect_draw_list_with_focus(
+                self.tree.collect_draw_list_with_state(
                     Rect::new(0.0, 0.0, lw, lh),
                     self.hovered_action,
+                    self.pressed_action,
                     self.ctx.focused_action,
                     self.ctx.theme.primary_accent,
                     self.ctx.inspector_enabled,
@@ -559,6 +725,10 @@ pub(super) fn run_app_loop<A: ZApplication + 'static>(opts: RunOptions, app: A) 
         draw_list: DrawList::default(),
         cursor_pos: (0.0, 0.0),
         hovered_action: None,
+        pressed_action: None,
+        captured_drag: None,
+        last_cursor: CursorKind::Default,
+        last_click: None,
         dragging: false,
         last_drag_pos: (0.0, 0.0),
         last_frame_at: Instant::now(),

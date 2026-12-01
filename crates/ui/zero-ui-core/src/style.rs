@@ -75,6 +75,19 @@ pub enum PositionMode {
     Absolute,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorKind {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    Grab,
+    Grabbing,
+    EwResize,
+    NsResize,
+    NotAllowed,
+}
+
 #[derive(Debug, Clone)]
 pub struct Style {
     pub direction: FlexDir,
@@ -100,6 +113,8 @@ pub struct Style {
     pub contain_layout: bool,
     pub bg: Color,
     pub hover_bg: Option<Color>,
+    pub active_bg: Option<Color>,
+    pub cursor: Option<CursorKind>,
     pub border_width: f32,
     pub border_color: Color,
     pub corner_radius: f32,
@@ -181,6 +196,8 @@ impl Default for Style {
             contain_layout: false,
             bg: Color::TRANSPARENT,
             hover_bg: None,
+            active_bg: None,
+            cursor: None,
             border_width: 0.0,
             border_color: Color::TRANSPARENT,
             corner_radius: 0.0,

@@ -9,11 +9,12 @@ pub use app::{
     RunOptions, StartupProfile, UiContext, UiWaker, ZApplication,
 };
 pub use widgets::{
-    z_alert, z_badge, z_breadcrumb, z_button_danger, z_button_ghost, z_button_primary,
-    z_button_secondary, z_card, z_checkbox, z_divider_h, z_divider_v, z_empty_state,
-    z_histogram_bars, z_icon_button, z_kpi_card, z_list_item, z_modal, z_progress_bar,
-    z_radio_group, z_scroll_view, z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows,
-    z_slider, z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
+    scroll_offset_from_pointer, slider_value_from_pointer, z_alert, z_badge, z_breadcrumb,
+    z_button_danger, z_button_ghost, z_button_primary, z_button_secondary, z_card, z_checkbox,
+    z_divider_h, z_divider_v, z_empty_state, z_histogram_bars, z_icon_button, z_kpi_card,
+    z_list_item, z_modal, z_progress_bar, z_radio_group, z_scroll_view, z_scroll_view_interactive,
+    z_segmented_control, z_select, z_sidebar_item, z_skeleton_rows, z_slider, z_slider_draggable,
+    z_status_pill, z_switch, z_table_row, z_tabs, z_text_input, z_text_input_state,
     z_toggle_button, z_virtual_table, StatusTone, TableColumn, TextInputState,
 };
 pub use winit::keyboard::KeyCode;
@@ -317,5 +318,100 @@ mod tests {
         assert!(u3.tree.is_none());
         assert_eq!(u3.nodes.len(), 1);
         assert_eq!(u3.nodes[0].1.label(), Some("Clicks 1"));
+    }
+
+    #[test]
+    fn text_input_word_navigation_undo_redo_and_password_guard() {
+        let mut input = TextInputState::default();
+        input.set_focused(true);
+        let none = KeyModifiers::default();
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+
+        assert!(input.handle_event(&AppEvent::TextInput("ZeroUI Rust Engine".to_string()), none));
+        assert_eq!(input.cursor, input.value.len());
+
+        // Ctrl+ArrowLeft jumps to start of "Engine", then Ctrl+Backspace deletes "Rust ".
+        assert!(!input.handle_event(&AppEvent::KeyPress(KeyCode::ArrowLeft), ctrl));
+        assert_eq!(&input.value[input.cursor..], "Engine");
+
+        assert!(input.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), ctrl));
+        assert_eq!(input.value, "ZeroUI Engine");
+
+        // Ctrl+Z undoes, Ctrl+Y redoes.
+        assert!(input.handle_event(&AppEvent::KeyPress(KeyCode::KeyZ), ctrl));
+        assert_eq!(input.value, "ZeroUI Rust Engine");
+        assert!(input.handle_event(&AppEvent::KeyPress(KeyCode::KeyY), ctrl));
+        assert_eq!(input.value, "ZeroUI Engine");
+
+        // Password mode blocks Ctrl+X destructive cut/copy.
+        input.password = true;
+        input.anchor = Some(0);
+        input.cursor = 6;
+        assert!(!input.handle_event(&AppEvent::KeyPress(KeyCode::KeyX), ctrl));
+        assert_eq!(input.value, "ZeroUI Engine");
+    }
+
+    #[test]
+    fn slider_and_scroll_pointer_helpers_clamp_and_map_accurately() {
+        let track = Rect::new(20.0, 10.0, 140.0, 18.0);
+        assert!((slider_value_from_pointer(20.0, track, 0.0, 100.0) - 0.0).abs() < 0.01);
+        assert!((slider_value_from_pointer(90.0, track, 0.0, 100.0) - 50.0).abs() < 0.01);
+        assert!((slider_value_from_pointer(999.0, track, 0.0, 100.0) - 100.0).abs() < 0.01);
+
+        let strack = Rect::new(0.0, 50.0, 8.0, 200.0);
+        assert!((scroll_offset_from_pointer(50.0, strack, 200.0, 1000.0) - 0.0).abs() < 0.01);
+        assert!((scroll_offset_from_pointer(150.0, strack, 200.0, 1000.0) - 400.0).abs() < 0.01);
+        assert!((scroll_offset_from_pointer(999.0, strack, 200.0, 1000.0) - 800.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_input_pointer_click_drag_and_double_click_select_word() {
+        let mut input = TextInputState::default();
+        input.insert_str("Alpha Beta");
+        let rect = Rect::new(0.0, 0.0, 200.0, 30.0);
+        let none = KeyModifiers::default();
+
+        // Click near index 2 ("Alpha"), then drag to end of "Alpha".
+        input.handle_event_for_action(
+            5,
+            &AppEvent::PointerDown {
+                action: 5,
+                x: 24.0,
+                y: 15.0,
+                rect,
+            },
+            none,
+        );
+        assert!(input.focused);
+        assert!(input.cursor > 0 && input.cursor < 5);
+
+        input.handle_event_for_action(
+            5,
+            &AppEvent::PointerDrag {
+                action: 5,
+                x: 45.0,
+                y: 15.0,
+                dx: 21.0,
+                dy: 0.0,
+                rect,
+            },
+            none,
+        );
+        assert_eq!(input.selected_text(), Some("pha"));
+
+        // Double click selects the whole word containing cursor ("Alpha").
+        input.handle_event_for_action(
+            5,
+            &AppEvent::DoubleClick {
+                action: Some(5),
+                x: 24.0,
+                y: 15.0,
+            },
+            none,
+        );
+        assert_eq!(input.selected_text(), Some("Alpha"));
     }
 }

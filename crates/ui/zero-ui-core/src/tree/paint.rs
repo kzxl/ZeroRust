@@ -1,8 +1,18 @@
 use super::{ArenaNode, UiTree};
+use crate::a11y::A11yRole;
 use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect};
 use crate::element::{ActionId, ElementKind, ImageFit};
-use crate::style::{Overflow, PositionMode};
+use crate::style::{CursorKind, Overflow, PositionMode};
 use crate::theme::Color;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HitResult {
+    pub action: Option<ActionId>,
+    pub drag_action: Option<ActionId>,
+    pub rect: Rect,
+    pub cursor: CursorKind,
+    pub disabled: bool,
+}
 
 #[inline]
 fn compute_effective_z(node: &ArenaNode, parent_z: i16) -> i16 {
@@ -58,6 +68,9 @@ impl UiTree {
         let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
             return;
         };
+        if node.disabled {
+            return;
+        }
         let rect = self.rects[idx];
         if rect.w <= 0.0 || rect.h <= 0.0 {
             return;
@@ -72,12 +85,42 @@ impl UiTree {
         }
     }
 
+    pub fn action_rect(&self, action: ActionId) -> Option<Rect> {
+        for (idx, slot) in self.nodes.iter().enumerate() {
+            if let Some(node) = slot.as_ref() {
+                if node.on_click == Some(action) || node.on_drag == Some(action) {
+                    let r = self.rects[idx];
+                    if r.w > 0.0 && r.h > 0.0 {
+                        return Some(r);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn is_text_input_action(&self, action: ActionId) -> bool {
+        self.nodes.iter().flatten().any(|node| {
+            node.on_click == Some(action)
+                && node
+                    .a11y
+                    .as_ref()
+                    .is_some_and(|a| a.role == Some(A11yRole::TextInput))
+        })
+    }
+
+    /// Detailed hit-test returning action, drag target, node bounds, cursor, and disabled state.
+    pub fn hit_test_detail(&self, x: f32, y: f32) -> Option<HitResult> {
+        let root = self.root_idx?;
+        let mut best: Option<(i16, HitResult)> = None;
+        self.hit_test_node(root, x, y, 0, false, &mut best);
+        best.map(|(_, res)| res)
+    }
+
     /// Topmost interactive node hit-test prioritizing highest `z_index`, then reverse paint order.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<ActionId> {
-        let root = self.root_idx?;
-        let mut best: Option<(i16, Option<ActionId>)> = None;
-        self.hit_test_node(root, x, y, 0, &mut best);
-        best.and_then(|(_, action)| action)
+        self.hit_test_detail(x, y)
+            .and_then(|res| if res.disabled { None } else { res.action })
     }
 
     fn hit_test_node(
@@ -86,7 +129,8 @@ impl UiTree {
         x: f32,
         y: f32,
         parent_z: i16,
-        best: &mut Option<(i16, Option<ActionId>)>,
+        parent_disabled: bool,
+        best: &mut Option<(i16, HitResult)>,
     ) {
         let Some(node) = self.nodes[idx].as_ref() else {
             return;
@@ -96,19 +140,46 @@ impl UiTree {
             return;
         }
 
+        let eff_disabled = parent_disabled || node.disabled;
         let effective_z = compute_effective_z(node, parent_z);
         let child_z = child_layer_z(node, effective_z);
         for &c_idx in node.children.iter().rev() {
-            self.hit_test_node(c_idx, x, y, child_z, best);
+            self.hit_test_node(c_idx, x, y, child_z, eff_disabled, best);
         }
 
-        if rect.contains(x, y) && (node.on_click.is_some() || node.stop_pointer) {
+        if rect.contains(x, y)
+            && (node.on_click.is_some()
+                || node.on_drag.is_some()
+                || node.stop_pointer
+                || node.style.cursor.is_some()
+                || eff_disabled)
+        {
             let replace = match *best {
                 None => true,
                 Some((bz, _)) => effective_z > bz,
             };
             if replace {
-                *best = Some((effective_z, node.on_click));
+                let cursor = if eff_disabled {
+                    CursorKind::NotAllowed
+                } else {
+                    node.style.cursor.unwrap_or_else(|| {
+                        if node.on_click.is_some() || node.on_drag.is_some() {
+                            CursorKind::Pointer
+                        } else {
+                            CursorKind::Default
+                        }
+                    })
+                };
+                *best = Some((
+                    effective_z,
+                    HitResult {
+                        action: if eff_disabled { None } else { node.on_click },
+                        drag_action: if eff_disabled { None } else { node.on_drag },
+                        rect,
+                        cursor,
+                        disabled: eff_disabled,
+                    },
+                ));
             }
         }
     }
@@ -120,9 +191,10 @@ impl UiTree {
         inspector_enabled: bool,
         out: &mut DrawList,
     ) {
-        self.collect_draw_list_with_focus(
+        self.collect_draw_list_with_state(
             viewport,
             hovered_action,
+            None,
             None,
             Color::TRANSPARENT,
             inspector_enabled,
@@ -139,6 +211,28 @@ impl UiTree {
         inspector_enabled: bool,
         out: &mut DrawList,
     ) {
+        self.collect_draw_list_with_state(
+            viewport,
+            hovered_action,
+            None,
+            focused_action,
+            focus_ring_color,
+            inspector_enabled,
+            out,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn collect_draw_list_with_state(
+        &self,
+        viewport: Rect,
+        hovered_action: Option<ActionId>,
+        pressed_action: Option<ActionId>,
+        focused_action: Option<ActionId>,
+        focus_ring_color: Color,
+        inspector_enabled: bool,
+        out: &mut DrawList,
+    ) {
         out.clear();
         out.node_count = self.live_count;
         if let Some(root) = self.root_idx {
@@ -146,7 +240,9 @@ impl UiTree {
                 root,
                 viewport,
                 0,
+                false,
                 hovered_action,
+                pressed_action,
                 focused_action,
                 focus_ring_color,
                 inspector_enabled,
@@ -161,7 +257,9 @@ impl UiTree {
         idx: usize,
         clip: Rect,
         parent_z: i16,
+        parent_disabled: bool,
         hovered_action: Option<ActionId>,
+        pressed_action: Option<ActionId>,
         focused_action: Option<ActionId>,
         focus_ring_color: Color,
         inspector_enabled: bool,
@@ -178,6 +276,7 @@ impl UiTree {
             return;
         }
 
+        let eff_disabled = parent_disabled || node.disabled;
         let effective_z = compute_effective_z(node, parent_z);
         let next_clip = if node.style.overflow == Overflow::Hidden {
             rect.intersect(&clip)
@@ -185,22 +284,36 @@ impl UiTree {
             clip
         };
 
-        let is_hovered = matches!(
-            (node.on_click, hovered_action),
-            (Some(a), Some(b)) if a == b
-        );
-        let bg = if is_hovered {
+        let is_pressed = !eff_disabled
+            && (matches!((node.on_click, pressed_action), (Some(a), Some(b)) if a == b)
+                || matches!((node.on_drag, pressed_action), (Some(a), Some(b)) if a == b));
+        let is_hovered = !eff_disabled
+            && (matches!((node.on_click, hovered_action), (Some(a), Some(b)) if a == b)
+                || matches!((node.on_drag, hovered_action), (Some(a), Some(b)) if a == b));
+        let mut bg = if is_pressed {
+            node.style
+                .active_bg
+                .or(node.style.hover_bg)
+                .unwrap_or(node.style.bg)
+        } else if is_hovered {
             node.style.hover_bg.unwrap_or(node.style.bg)
         } else {
             node.style.bg
         };
+        let mut border_color = node.style.border_color;
+        let mut text_color = node.style.text_color;
+        if eff_disabled {
+            bg.a *= 0.55;
+            border_color.a *= 0.55;
+            text_color.a *= 0.55;
+        }
 
-        if bg.a > 0.001 || (node.style.border_width > 0.0 && node.style.border_color.a > 0.001) {
+        if bg.a > 0.001 || (node.style.border_width > 0.0 && border_color.a > 0.001) {
             out.push_quad(
                 QuadCmd {
                     rect,
                     bg_color: bg,
-                    border_color: node.style.border_color,
+                    border_color,
                     corner_radius: node.style.corner_radius,
                     border_width: node.style.border_width,
                     clip_rect: clip,
@@ -216,7 +329,7 @@ impl UiTree {
                     out.push_text(
                         rect,
                         s,
-                        node.style.text_color,
+                        text_color,
                         node.style.font_size,
                         node.style.bold,
                         node.style.mono,
@@ -285,7 +398,9 @@ impl UiTree {
                 c_idx,
                 next_clip,
                 child_z,
+                eff_disabled,
                 hovered_action,
+                pressed_action,
                 focused_action,
                 focus_ring_color,
                 inspector_enabled,
@@ -310,6 +425,7 @@ pub fn compute_image_rect(
 
     let base_scale = match fit {
         ImageFit::Contain => (cw / iw).min(ch / ih),
+        ImageFit::ContainTight => (container.w / iw).min(container.h / ih),
         ImageFit::Cover => (container.w / iw).max(container.h / ih),
     };
 

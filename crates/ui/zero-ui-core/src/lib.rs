@@ -11,9 +11,13 @@ pub use element::{
     box_el, col, image_el, reuse_memo, row, spacer, text, text_static, ActionId, Element,
     ElementKind, ImageFit, ImageTransform,
 };
-pub use style::{Align, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style};
+pub use style::{
+    Align, CursorKind, Edges, FlexDir, Justify, Length, Overflow, PositionMode, Style,
+};
 pub use theme::{Color, ZTheme};
-pub use tree::{compute_image_rect, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree};
+pub use tree::{
+    compute_image_rect, HitResult, ReconcileStats, SimpleTextMeasurer, TextMeasurer, UiTree,
+};
 
 #[cfg(test)]
 mod tests {
@@ -499,5 +503,62 @@ mod tests {
         tree.collect_draw_list(Rect::new(0.0, 0.0, 200.0, 100.0), None, false, &mut dl);
         assert!(dl.has_layers);
         assert_eq!(dl.quad_layers, vec![0, 1]);
+    }
+
+    #[test]
+    fn disabled_element_blocks_hit_test_focus_and_sets_not_allowed_cursor() {
+        let root = col()
+            .w(300.0)
+            .h(120.0)
+            .gap(8.0)
+            .child(
+                box_el()
+                    .w(120.0)
+                    .h(32.0)
+                    .disabled(true)
+                    .bg(Color::hex(0x0284C7))
+                    .on_click(10),
+            )
+            .child(box_el().w(120.0).h(32.0).on_click(11));
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 300.0, 120.0, &mut measurer);
+
+        assert_eq!(tree.hit_test(40.0, 16.0), None);
+        let detail = tree.hit_test_detail(40.0, 16.0).expect("disabled hit detail");
+        assert!(detail.disabled);
+        assert_eq!(detail.cursor, CursorKind::NotAllowed);
+        assert_eq!(detail.action, None);
+        assert_eq!(tree.focusable_actions(), vec![11]);
+
+        let snap = tree.build_a11y_snapshot("Disabled Test");
+        let disabled_btn = snap.nodes.iter().find(|n| n.disabled).expect("disabled a11y node");
+        assert_eq!(disabled_btn.action, None);
+    }
+
+    #[test]
+    fn drag_action_and_action_rect_resolve_cursor_and_bounds() {
+        let root = col().w(300.0).h(120.0).p(10.0).child(
+            box_el()
+                .w(160.0)
+                .h(20.0)
+                .cursor(CursorKind::EwResize)
+                .on_drag(77),
+        );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 300.0, 120.0, &mut measurer);
+
+        let detail = tree.hit_test_detail(50.0, 20.0).expect("drag target hit");
+        assert_eq!(detail.drag_action, Some(77));
+        assert_eq!(detail.cursor, CursorKind::EwResize);
+
+        let rect = tree.action_rect(77).expect("action rect resolved");
+        assert!((rect.x - 10.0).abs() < 0.01);
+        assert!((rect.y - 10.0).abs() < 0.01);
+        assert!((rect.w - 160.0).abs() < 0.01);
+        assert!((rect.h - 20.0).abs() < 0.01);
     }
 }

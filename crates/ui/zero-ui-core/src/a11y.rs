@@ -49,6 +49,7 @@ pub struct A11yProps {
     pub toggled: Option<bool>,
     pub selected: Option<bool>,
     pub focused: bool,
+    pub disabled: bool,
     pub numeric_value: Option<f64>,
 }
 
@@ -62,6 +63,7 @@ pub struct A11ySnapshotNode {
     pub toggled: Option<bool>,
     pub selected: Option<bool>,
     pub focused: bool,
+    pub disabled: bool,
     pub numeric_value: Option<f64>,
     pub bounds: Rect,
     pub action: Option<ActionId>,

@@ -1,7 +1,7 @@
 mod a11y_snapshot;
 mod paint;
 
-pub use paint::compute_image_rect;
+pub use paint::{compute_image_rect, HitResult};
 
 use crate::a11y::A11yProps;
 use crate::draw::Rect;
@@ -54,6 +54,7 @@ pub(super) struct ArenaNode {
     pub(super) style: Style,
     pub(super) kind: ElementKind,
     pub(super) on_click: Option<ActionId>,
+    pub(super) on_drag: Option<ActionId>,
     pub(super) children: Vec<usize>,
     pub(super) taffy_id: NodeId,
     pub(super) last_measured: Option<(f32, f32)>,
@@ -61,6 +62,7 @@ pub(super) struct ArenaNode {
     pub(super) a11y: Option<Box<A11yProps>>,
     pub(super) stop_pointer: bool,
     pub(super) focus_trap: bool,
+    pub(super) disabled: bool,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
@@ -248,6 +250,7 @@ impl UiTree {
             style: el.style,
             kind: el.kind,
             on_click: el.on_click,
+            on_drag: el.on_drag,
             children: Vec::with_capacity(el.children.len()),
             taffy_id,
             last_measured: measured,
@@ -255,6 +258,7 @@ impl UiTree {
             a11y: el.a11y,
             stop_pointer: el.stop_pointer,
             focus_trap: el.focus_trap,
+            disabled: el.disabled,
         });
         self.live_count += 1;
         stats.created_nodes += 1;
@@ -328,10 +332,12 @@ impl UiTree {
             }
             node.style = el.style;
             node.on_click = el.on_click;
+            node.on_drag = el.on_drag;
             node.memo_key = el.memo_key;
             node.a11y = el.a11y;
             node.stop_pointer = el.stop_pointer;
             node.focus_trap = el.focus_trap;
+            node.disabled = el.disabled;
 
             match (&mut node.kind, el.kind) {
                 (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {

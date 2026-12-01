@@ -14,8 +14,12 @@ pub use data::{
     TableColumn,
 };
 pub use feedback::{z_alert, z_badge, z_empty_state, z_skeleton_rows, z_status_pill, StatusTone};
-pub use inputs::{z_checkbox, z_radio_group, z_select, z_slider, z_switch};
+pub use inputs::{
+    slider_value_from_pointer, z_checkbox, z_radio_group, z_select, z_slider, z_slider_draggable,
+    z_switch,
+};
 pub use navigation::{
-    z_breadcrumb, z_card, z_divider_h, z_divider_v, z_modal, z_scroll_view, z_sidebar_item, z_tabs,
+    scroll_offset_from_pointer, z_breadcrumb, z_card, z_divider_h, z_divider_v, z_modal,
+    z_scroll_view, z_scroll_view_interactive, z_sidebar_item, z_tabs,
 };
 pub use text_input::{z_text_input, z_text_input_state, TextInputState};

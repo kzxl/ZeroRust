@@ -37,6 +37,36 @@ pub struct KeyModifiers {
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Click(ActionId),
+    RightClick {
+        action: Option<ActionId>,
+        x: f32,
+        y: f32,
+    },
+    DoubleClick {
+        action: Option<ActionId>,
+        x: f32,
+        y: f32,
+    },
+    PointerDown {
+        action: ActionId,
+        x: f32,
+        y: f32,
+        rect: Rect,
+    },
+    PointerDrag {
+        action: ActionId,
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        rect: Rect,
+    },
+    PointerUp {
+        action: ActionId,
+        x: f32,
+        y: f32,
+        rect: Rect,
+    },
     KeyPress(KeyCode),
     TextInput(String),
     ImePreedit {
@@ -104,11 +134,13 @@ pub struct UiContext {
     pub window_size: (f32, f32),
     pub cursor_pos: (f32, f32),
     pub track_mouse_move: bool,
+    pub fullscreen: bool,
     pub(super) should_exit: bool,
     next_handle_id: u64,
     pub(super) pending_uploads: Vec<PendingUpload>,
     pub(super) pending_removals: Vec<ImageHandle>,
     pub(super) pending_title: Option<String>,
+    pub(super) pending_fullscreen: Option<bool>,
     pub(super) waker: UiWaker,
 }
 
@@ -135,11 +167,13 @@ impl UiContext {
             window_size: (1280.0, 800.0),
             cursor_pos: (0.0, 0.0),
             track_mouse_move: false,
+            fullscreen: false,
             should_exit: false,
             next_handle_id: 1,
             pending_uploads: Vec::new(),
             pending_removals: Vec::new(),
             pending_title: None,
+            pending_fullscreen: None,
             waker: UiWaker::default(),
         }
     }
@@ -154,6 +188,15 @@ impl UiContext {
 
     pub fn set_track_mouse_move(&mut self, enabled: bool) {
         self.track_mouse_move = enabled;
+    }
+
+    pub fn set_fullscreen(&mut self, enabled: bool) {
+        self.fullscreen = enabled;
+        self.pending_fullscreen = Some(enabled);
+    }
+
+    pub fn toggle_fullscreen(&mut self) {
+        self.set_fullscreen(!self.fullscreen);
     }
 
     pub fn set_focus(&mut self, action: Option<ActionId>) {

@@ -1,5 +1,6 @@
 use zero_ui_core::{
-    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, Element, ZTheme,
+    box_el, col, row, spacer, text, text_static, A11yRole, ActionId, Color, CursorKind, Element,
+    Rect, ZTheme,
 };
 
 pub use super::text_input::{z_text_input, z_text_input_state, TextInputState};
@@ -18,6 +19,8 @@ pub fn z_checkbox(label: &str, checked: bool, action: ActionId, theme: &ZTheme) 
         .px(4.0)
         .rounded(5.0)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .items_center()
         .a11y_role(A11yRole::CheckBox)
         .a11y_label(label)
@@ -70,6 +73,8 @@ pub fn z_switch(label: &str, checked: bool, action: ActionId, theme: &ZTheme) ->
         .px(4.0)
         .rounded(5.0)
         .hover_bg(theme.bg_hover)
+        .active_bg(theme.bg_active)
+        .cursor(CursorKind::Pointer)
         .items_center()
         .a11y_role(A11yRole::Switch)
         .a11y_label(label)
@@ -111,6 +116,8 @@ pub fn z_radio_group(
                 .px(4.0)
                 .rounded(5.0)
                 .hover_bg(theme.bg_hover)
+                .active_bg(theme.bg_active)
+                .cursor(CursorKind::Pointer)
                 .items_center()
                 .a11y_role(A11yRole::RadioButton)
                 .a11y_label(*label)
@@ -123,6 +130,15 @@ pub fn z_radio_group(
     list
 }
 
+#[inline]
+pub fn slider_value_from_pointer(x: f32, rect: Rect, min: f32, max: f32) -> f32 {
+    let w = rect.w.max(1.0);
+    let ratio = ((x - rect.x) / w).clamp(0.0, 1.0);
+    let lo = min.min(max);
+    let hi = min.max(max);
+    (min + (max - min) * ratio).clamp(lo, hi)
+}
+
 pub fn z_slider(
     label: &str,
     value: f32,
@@ -132,10 +148,83 @@ pub fn z_slider(
     inc_action: ActionId,
     theme: &ZTheme,
 ) -> Element {
+    build_slider(label, value, min, max, None, dec_action, inc_action, theme)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn z_slider_draggable(
+    label: &str,
+    value: f32,
+    min: f32,
+    max: f32,
+    track_action: ActionId,
+    dec_action: ActionId,
+    inc_action: ActionId,
+    theme: &ZTheme,
+) -> Element {
+    build_slider(
+        label,
+        value,
+        min,
+        max,
+        Some(track_action),
+        dec_action,
+        inc_action,
+        theme,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_slider(
+    label: &str,
+    value: f32,
+    min: f32,
+    max: f32,
+    track_action: Option<ActionId>,
+    dec_action: ActionId,
+    inc_action: ActionId,
+    theme: &ZTheme,
+) -> Element {
     let span = (max - min).abs().max(0.0001);
     let ratio = ((value - min) / span).clamp(0.0, 1.0);
     let track_w = 140.0;
     let fill_w = (track_w * ratio).max(4.0);
+    let thumb_left = ((track_w - 14.0) * ratio).clamp(0.0, track_w - 14.0);
+
+    let bar = row()
+        .w(track_w)
+        .h(8.0)
+        .rounded(4.0)
+        .bg(theme.bg_input)
+        .border(1.0, theme.border_subtle)
+        .clip()
+        .items_center()
+        .child(box_el().w(fill_w).h(8.0).bg(theme.primary_accent));
+
+    let mut track = box_el()
+        .w(track_w)
+        .h(18.0)
+        .items_center()
+        .justify_center()
+        .child(bar);
+
+    if let Some(act) = track_action {
+        track = track
+            .on_drag(act)
+            .on_click(act)
+            .cursor(CursorKind::Pointer)
+            .child(
+                box_el()
+                    .absolute()
+                    .top(2.0)
+                    .left(thumb_left)
+                    .w(14.0)
+                    .h(14.0)
+                    .rounded(7.0)
+                    .bg(theme.bg_card)
+                    .border(2.0, theme.primary_accent),
+            );
+    }
 
     col()
         .gap(5.0)
@@ -167,23 +256,15 @@ pub fn z_slider(
                         .rounded(5.0)
                         .bg(theme.bg_card)
                         .hover_bg(theme.bg_hover)
+                        .active_bg(theme.bg_active)
+                        .cursor(CursorKind::Pointer)
                         .border(1.0, theme.border_subtle)
                         .items_center()
                         .justify_center()
                         .on_click(dec_action)
                         .child(text_static("-").font_size(12.0).bold().mono().color(theme.text_primary)),
                 )
-                .child(
-                    row()
-                        .w(track_w)
-                        .h(8.0)
-                        .rounded(4.0)
-                        .bg(theme.bg_input)
-                        .border(1.0, theme.border_subtle)
-                        .clip()
-                        .items_center()
-                        .child(box_el().w(fill_w).h(8.0).bg(theme.primary_accent)),
-                )
+                .child(track)
                 .child(
                     box_el()
                         .w(24.0)
@@ -191,6 +272,8 @@ pub fn z_slider(
                         .rounded(5.0)
                         .bg(theme.bg_card)
                         .hover_bg(theme.bg_hover)
+                        .active_bg(theme.bg_active)
+                        .cursor(CursorKind::Pointer)
                         .border(1.0, theme.border_subtle)
                         .items_center()
                         .justify_center()
@@ -220,6 +303,8 @@ pub fn z_select(
             .rounded(6.0)
             .bg(theme.bg_input)
             .hover_bg(theme.bg_hover)
+            .active_bg(theme.bg_active)
+            .cursor(CursorKind::Pointer)
             .border(
                 1.0,
                 if expanded {
