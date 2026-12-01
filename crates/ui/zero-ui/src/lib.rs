@@ -414,4 +414,51 @@ mod tests {
         );
         assert_eq!(input.selected_text(), Some("Alpha"));
     }
+
+    #[test]
+    fn clipboard_dib_codec_handles_32bit_24bit_and_gdi_alpha() {
+        // 1) 2x2 BGRA roundtrip (bottom-up DIB)
+        let src = vec![
+            10, 20, 30, 255, 40, 50, 60, 128, // row 0 (top)
+            70, 80, 90, 200, 100, 110, 120, 64, // row 1 (bottom)
+        ];
+        let dib = clipboard::encode_dib_bgra(2, 2, &src).unwrap();
+        let (w, h, decoded) = clipboard::decode_dib_to_bgra(&dib).unwrap();
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(decoded, src);
+
+        // 2) All-zero 32-bit GDI alpha gets fixed to 255, and BI_BITFIELDS 12-byte mask offset works
+        let mut bitfields = Vec::new();
+        bitfields.extend_from_slice(&40u32.to_le_bytes());
+        bitfields.extend_from_slice(&1i32.to_le_bytes());
+        bitfields.extend_from_slice(&(-1i32).to_le_bytes()); // top-down
+        bitfields.extend_from_slice(&1u16.to_le_bytes());
+        bitfields.extend_from_slice(&32u16.to_le_bytes());
+        bitfields.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+        bitfields.extend_from_slice(&4u32.to_le_bytes());
+        bitfields.extend_from_slice(&[0u8; 16]);
+        bitfields.extend_from_slice(&[0u8; 12]); // 3 DWORD color masks
+        bitfields.extend_from_slice(&[5, 15, 25, 0]);
+        assert_eq!(
+            clipboard::decode_dib_to_bgra(&bitfields).unwrap(),
+            (1, 1, vec![5, 15, 25, 255])
+        );
+
+        // 3) 24-bit 3x2 bottom-up with 4-byte row padding (3*3=9 -> stride=12)
+        let mut dib24 = Vec::new();
+        dib24.extend_from_slice(&40u32.to_le_bytes());
+        dib24.extend_from_slice(&3i32.to_le_bytes());
+        dib24.extend_from_slice(&2i32.to_le_bytes());
+        dib24.extend_from_slice(&1u16.to_le_bytes());
+        dib24.extend_from_slice(&24u16.to_le_bytes());
+        dib24.extend_from_slice(&[0u8; 24]);
+        // Bottom row (row 1): 3 pixels + 3 padding bytes
+        dib24.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 0, 0, 0]);
+        // Top row (row 0): 3 pixels + 3 padding bytes
+        dib24.extend_from_slice(&[10, 20, 30, 40, 50, 60, 70, 80, 90, 0, 0, 0]);
+        let (w24, h24, out24) = clipboard::decode_dib_to_bgra(&dib24).unwrap();
+        assert_eq!((w24, h24), (3, 2));
+        assert_eq!(&out24[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&out24[12..16], &[1, 2, 3, 255]);
+    }
 }

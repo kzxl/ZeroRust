@@ -62,6 +62,20 @@ impl ImageLruCache {
         Self::trim(&mut inner);
     }
 
+    pub fn remove(&self, path: &Path) -> bool {
+        let mut inner = self.inner.lock();
+        let Some(old) = inner.map.remove(path) else {
+            return false;
+        };
+        inner.current_memory_bytes = inner
+            .current_memory_bytes
+            .saturating_sub(old.buffer.bgra_pixels.len());
+        if let Some(pos) = inner.lru_order.iter().position(|p| p == path) {
+            inner.lru_order.remove(pos);
+        }
+        true
+    }
+
     pub fn len(&self) -> usize {
         self.inner.lock().map.len()
     }

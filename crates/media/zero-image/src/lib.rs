@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod animation;
 pub mod cache;
 pub mod decoder;
 pub mod exif;
@@ -8,6 +9,7 @@ pub mod raw_preview;
 pub mod thumbnail;
 
 pub use analysis::{compute_histogram_bgra, HistogramData};
+pub use animation::{decode_animation, AnimatedImage, AnimationFrame};
 pub use cache::ImageLruCache;
 pub use decoder::{
     decode_file, extract_metadata_only, is_simd_accelerated, rgba_to_bgra_in_place, DecodeError,
@@ -189,5 +191,64 @@ mod tests {
 
         rgba_to_bgra_in_place(&mut buf);
         assert_eq!(buf, expected);
+    }
+
+    #[test]
+    fn lru_cache_remove_evicts_entry_and_reclaims_bytes() {
+        let cache = ImageLruCache::new(4, 4096);
+        let img = Arc::new(DecodedImage {
+            buffer: PixelBuffer {
+                width: 4,
+                height: 4,
+                stride: 16,
+                bgra_pixels: vec![9u8; 256],
+            },
+            metadata: ImageMetadata::default(),
+            histogram: None,
+        });
+        let p = Path::new("evict.png");
+        cache.put(p.to_path_buf(), img);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.memory_usage_bytes(), 256);
+
+        assert!(cache.remove(p));
+        assert!(!cache.remove(p));
+        assert!(cache.is_empty());
+        assert_eq!(cache.memory_usage_bytes(), 0);
+        assert!(cache.get(p).is_none());
+    }
+
+    #[test]
+    fn decode_animation_decodes_multiframe_gif_and_ignores_static_png() {
+        use image::codecs::gif::GifEncoder;
+        use image::{Delay, Frame};
+
+        let dir = temp_dir("anim_gif");
+        let gif_path = dir.join("anim.gif");
+        {
+            let file = std::fs::File::create(&gif_path).unwrap();
+            let mut enc = GifEncoder::new(file);
+            for c in [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]] {
+                let buf: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::from_pixel(4, 4, Rgba(c));
+                let frame = Frame::from_parts(buf, 0, 0, Delay::from_numer_denom_ms(50, 1));
+                enc.encode_frame(frame).unwrap();
+            }
+        }
+
+        let anim = decode_animation(&gif_path).unwrap().expect("expected 3 frames");
+        assert_eq!((anim.width, anim.height), (4, 4));
+        assert_eq!(anim.frames.len(), 3);
+        assert_eq!(anim.frames[0].delay_ms, 50);
+        // Red RGB(255,0,0) -> BGRA(0,0,255,255); Blue RGB(0,0,255) -> BGRA(255,0,0,255)
+        assert_eq!(&anim.frames[0].buffer.bgra_pixels[0..4], &[0, 0, 255, 255]);
+        assert_eq!(&anim.frames[2].buffer.bgra_pixels[0..4], &[255, 0, 0, 255]);
+
+        let static_png = dir.join("static.png");
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_pixel(4, 4, Rgba([10, 20, 30, 255]));
+        img.save_with_format(&static_png, ImageFormat::Png).unwrap();
+        assert!(decode_animation(&static_png).unwrap().is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
