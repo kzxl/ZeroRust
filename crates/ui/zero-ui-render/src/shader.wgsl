@@ -1,6 +1,7 @@
 struct Globals {
     screen_size: vec2<f32>,
-    _pad: vec2<f32>,
+    is_srgb: u32,
+    _pad: u32,
 };
 
 @group(0) @binding(0)
@@ -73,6 +74,13 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(low, high, c > vec3<f32>(0.04045));
 }
 
+fn to_output_rgb(c: vec3<f32>) -> vec3<f32> {
+    if (globals.is_srgb != 0u) {
+        return srgb_to_linear(c);
+    }
+    return c;
+}
+
 @fragment
 fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     let r = min(in.params.x, min(in.half_size.x, in.half_size.y));
@@ -98,7 +106,7 @@ fn fs_quad(in: QuadOut) -> @location(0) vec4<f32> {
     if (color.a <= 0.001) {
         discard;
     }
-    return vec4<f32>(srgb_to_linear(color.rgb), color.a);
+    return vec4<f32>(to_output_rgb(color.rgb), color.a);
 }
 
 // ============================================================
@@ -194,10 +202,16 @@ fn fs_tex(in: TexOut) -> @location(0) vec4<f32> {
         discard;
     }
 
-    var out_color = texel * vec4<f32>(srgb_to_linear(in.tint.rgb), in.tint.a);
+    var out_color = texel * vec4<f32>(to_output_rgb(in.tint.rgb), in.tint.a);
     if ((in.mode & 1u) != 0u) {
         // Glyph atlas uses 1-byte `R8Unorm`, exposing coverage in `.r`.
-        out_color = vec4<f32>(srgb_to_linear(in.tint.rgb), texel.r * in.tint.a);
+        var cov = texel.r;
+        if (globals.is_srgb != 0u) {
+            let lum = dot(in.tint.rgb, vec3<f32>(0.299, 0.587, 0.114));
+            let gamma = mix(0.78, 1.0, lum);
+            cov = pow(cov, gamma);
+        }
+        out_color = vec4<f32>(to_output_rgb(in.tint.rgb), cov * in.tint.a);
     } else if ((in.mode & 64u) != 0u && px_per_texel >= 6.0) {
         let f = fract(texel_pos);
         let d = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)) * px_per_texel;

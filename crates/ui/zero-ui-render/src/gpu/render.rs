@@ -1,8 +1,7 @@
 use super::pipeline::{srgb_channel_to_linear, upload_instances, GlobalsUniform, QuadInstance};
 use super::GpuRenderer;
 use crate::text::{TexInstance, TextEngine, ATLAS_SIZE};
-use wgpu::util::DeviceExt;
-use zero_ui_core::{Color, DrawList, ImageHandle};
+use zero_ui_core::{Color, DrawList};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RenderTimings {
@@ -68,7 +67,8 @@ impl GpuRenderer {
             0,
             bytemuck::bytes_of(&GlobalsUniform {
                 screen_size: [self.config.width as f32, self.config.height as f32],
-                _pad: [0.0; 2],
+                is_srgb: u32::from(self.config.format.is_srgb()),
+                _pad: 0,
             }),
         );
 
@@ -128,23 +128,30 @@ impl GpuRenderer {
         timings.quad_prep_ms = t_quad.elapsed().as_secs_f64() * 1000.0;
 
         let t_text = std::time::Instant::now();
-        self.text_scratch.clear();
-        if layered {
-            for &layer_z in &self.layer_scratch {
-                let start = self.text_scratch.len() as u32;
-                for (t, &tz) in draw_list.texts.iter().zip(draw_list.text_layers.iter()) {
-                    if tz == layer_z {
-                        text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+        for _attempt in 0..2 {
+            text_engine.begin_text_pass();
+            self.text_scratch.clear();
+            self.text_ranges.clear();
+            if layered {
+                for &layer_z in &self.layer_scratch {
+                    let start = self.text_scratch.len() as u32;
+                    for (t, &tz) in draw_list.texts.iter().zip(draw_list.text_layers.iter()) {
+                        if tz == layer_z {
+                            text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+                        }
+                    }
+                    let end = self.text_scratch.len() as u32;
+                    if end > start {
+                        self.text_ranges.push((layer_z, start..end));
                     }
                 }
-                let end = self.text_scratch.len() as u32;
-                if end > start {
-                    self.text_ranges.push((layer_z, start..end));
+            } else {
+                for t in &draw_list.texts {
+                    text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
                 }
             }
-        } else {
-            for t in &draw_list.texts {
-                text_engine.layout_text_instances(t, scale, &mut self.text_scratch);
+            if !text_engine.take_atlas_reset() {
+                break;
             }
         }
         timings.text_instance_count = self.text_scratch.len();
@@ -202,42 +209,41 @@ impl GpuRenderer {
             &self.text_scratch,
         );
 
-        let img_vbs: Vec<(ImageHandle, i16, wgpu::Buffer)> = draw_list
-            .images
-            .iter()
-            .enumerate()
-            .filter_map(|(i, img)| {
-                if !self.images.contains_key(&img.handle) {
-                    return None;
-                }
-                let layer_z = draw_list.image_layers.get(i).copied().unwrap_or(0);
-                let inst = TexInstance {
-                    rect: [
-                        img.rect.x * scale,
-                        img.rect.y * scale,
-                        img.rect.w * scale,
-                        img.rect.h * scale,
-                    ],
-                    uv_rect: img.uv_rect,
-                    tint: img.tint.to_array(),
-                    clip_rect: [
-                        img.clip_rect.x * scale,
-                        img.clip_rect.y * scale,
-                        img.clip_rect.w * scale,
-                        img.clip_rect.h * scale,
-                    ],
-                    mode: img.transform_flags & !1u32,
-                    tex_size: img.tex_size,
-                    _pad: 0,
-                };
-                let vb = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Image VB"),
-                    contents: bytemuck::bytes_of(&inst),
-                    usage: wgpu::BufferUsages::VERTEX,
-                });
-                Some((img.handle, layer_z, vb))
-            })
-            .collect();
+        self.image_scratch.clear();
+        self.image_meta.clear();
+        for (i, img) in draw_list.images.iter().enumerate() {
+            if !self.images.contains_key(&img.handle) {
+                continue;
+            }
+            let layer_z = draw_list.image_layers.get(i).copied().unwrap_or(0);
+            self.image_scratch.push(TexInstance {
+                rect: [
+                    img.rect.x * scale,
+                    img.rect.y * scale,
+                    img.rect.w * scale,
+                    img.rect.h * scale,
+                ],
+                uv_rect: img.uv_rect,
+                tint: img.tint.to_array(),
+                clip_rect: [
+                    img.clip_rect.x * scale,
+                    img.clip_rect.y * scale,
+                    img.clip_rect.w * scale,
+                    img.clip_rect.h * scale,
+                ],
+                mode: img.transform_flags & !1u32,
+                tex_size: img.tex_size,
+                _pad: 0,
+            });
+            self.image_meta.push((img.handle, layer_z));
+        }
+        let has_images = upload_instances(
+            &self.device,
+            &self.queue,
+            &mut self.image_vb,
+            "Image VB",
+            &self.image_scratch,
+        );
 
         let mut encoder = self
             .device
@@ -289,14 +295,19 @@ impl GpuRenderer {
                             }
                         }
                     }
-                    for (handle, iz, vb) in &img_vbs {
-                        if *iz == layer_z {
-                            if let Some(gpu_img) = self.images.get(handle) {
-                                pass.set_pipeline(&self.tex_pipeline);
-                                pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                                pass.set_bind_group(1, &gpu_img.bind_group, &[]);
-                                pass.set_vertex_buffer(0, vb.slice(..));
-                                pass.draw(0..6, 0..1);
+                    if has_images {
+                        if let Some((ref vb, _)) = self.image_vb {
+                            for (idx, (handle, iz)) in self.image_meta.iter().enumerate() {
+                                if *iz == layer_z {
+                                    if let Some(gpu_img) = self.images.get(handle) {
+                                        let i = idx as u32;
+                                        pass.set_pipeline(&self.tex_pipeline);
+                                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                                        pass.set_bind_group(1, &gpu_img.bind_group, &[]);
+                                        pass.set_vertex_buffer(0, vb.slice(..));
+                                        pass.draw(0..6, i..(i + 1));
+                                    }
+                                }
                             }
                         }
                     }
@@ -324,13 +335,18 @@ impl GpuRenderer {
                     }
                 }
 
-                for (handle, _, vb) in &img_vbs {
-                    if let Some(gpu_img) = self.images.get(handle) {
-                        pass.set_pipeline(&self.tex_pipeline);
-                        pass.set_bind_group(0, &self.globals_bind_group, &[]);
-                        pass.set_bind_group(1, &gpu_img.bind_group, &[]);
-                        pass.set_vertex_buffer(0, vb.slice(..));
-                        pass.draw(0..6, 0..1);
+                if has_images {
+                    if let Some((ref vb, _)) = self.image_vb {
+                        for (idx, (handle, _)) in self.image_meta.iter().enumerate() {
+                            if let Some(gpu_img) = self.images.get(handle) {
+                                let i = idx as u32;
+                                pass.set_pipeline(&self.tex_pipeline);
+                                pass.set_bind_group(0, &self.globals_bind_group, &[]);
+                                pass.set_bind_group(1, &gpu_img.bind_group, &[]);
+                                pass.set_vertex_buffer(0, vb.slice(..));
+                                pass.draw(0..6, i..(i + 1));
+                            }
+                        }
                     }
                 }
 

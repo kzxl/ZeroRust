@@ -108,6 +108,7 @@ pub struct Style {
     pub bold: bool,
     pub mono: bool,
     pub z_index: i16,
+    pub scroll_x: f32,
     pub scroll_y: f32,
 }
 
@@ -144,6 +145,12 @@ impl Style {
             && self.font_size.to_bits() == other.font_size.to_bits()
             && self.bold == other.bold
             && self.mono == other.mono
+    }
+
+    /// Returns true when scroll offsets match `other` (scroll changes skip Taffy layout).
+    #[inline]
+    pub fn scroll_eq(&self, other: &Self) -> bool {
+        self.scroll_x.to_bits() == other.scroll_x.to_bits()
             && self.scroll_y.to_bits() == other.scroll_y.to_bits()
     }
 }
@@ -182,6 +189,7 @@ impl Default for Style {
             bold: false,
             mono: false,
             z_index: 0,
+            scroll_x: 0.0,
             scroll_y: 0.0,
         }
     }

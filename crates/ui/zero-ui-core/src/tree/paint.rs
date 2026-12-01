@@ -1,17 +1,57 @@
-use super::UiTree;
+use super::{ArenaNode, UiTree};
 use crate::draw::{DrawList, ImageCmd, QuadCmd, Rect};
 use crate::element::{ActionId, ElementKind, ImageFit};
-use crate::style::Overflow;
+use crate::style::{Overflow, PositionMode};
 use crate::theme::Color;
 
+#[inline]
+fn compute_effective_z(node: &ArenaNode, parent_z: i16) -> i16 {
+    let mut z = parent_z.max(node.style.z_index);
+    if node.style.position == PositionMode::Absolute && node.style.z_index <= parent_z {
+        z = parent_z.saturating_add(1);
+    }
+    z
+}
+
+#[inline]
+fn child_layer_z(node: &ArenaNode, effective_z: i16) -> i16 {
+    if matches!(node.kind, ElementKind::Image { .. }) && !node.children.is_empty() {
+        effective_z.saturating_add(1)
+    } else {
+        effective_z
+    }
+}
+
 impl UiTree {
-    /// Collects visible interactive `on_click` action IDs in focus traversal order.
+    /// Collects visible interactive `on_click` action IDs in focus traversal order,
+    /// scoping to the topmost active `focus_trap` modal when present.
     pub fn focusable_actions(&self) -> Vec<ActionId> {
         let mut out = Vec::new();
         if let Some(root) = self.root_idx {
-            self.collect_focusable_node(root, &mut out);
+            let mut trap: Option<(i16, usize)> = None;
+            self.find_active_focus_trap(root, 0, &mut trap);
+            let start_idx = trap.map(|(_, idx)| idx).unwrap_or(root);
+            self.collect_focusable_node(start_idx, &mut out);
         }
         out
+    }
+
+    fn find_active_focus_trap(&self, idx: usize, parent_z: i16, best: &mut Option<(i16, usize)>) {
+        let Some(node) = self.nodes.get(idx).and_then(|n| n.as_ref()) else {
+            return;
+        };
+        let rect = self.rects[idx];
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let effective_z = compute_effective_z(node, parent_z);
+        if node.focus_trap && best.is_none_or(|(bz, _)| effective_z >= bz) {
+            *best = Some((effective_z, idx));
+        }
+        let child_z = child_layer_z(node, effective_z);
+        for &c_idx in &node.children {
+            self.find_active_focus_trap(c_idx, child_z, best);
+        }
     }
 
     fn collect_focusable_node(&self, idx: usize, out: &mut Vec<ActionId>) {
@@ -35,9 +75,9 @@ impl UiTree {
     /// Topmost interactive node hit-test prioritizing highest `z_index`, then reverse paint order.
     pub fn hit_test(&self, x: f32, y: f32) -> Option<ActionId> {
         let root = self.root_idx?;
-        let mut best: Option<(i16, ActionId)> = None;
+        let mut best: Option<(i16, Option<ActionId>)> = None;
         self.hit_test_node(root, x, y, 0, &mut best);
-        best.map(|(_, action)| action)
+        best.and_then(|(_, action)| action)
     }
 
     fn hit_test_node(
@@ -46,7 +86,7 @@ impl UiTree {
         x: f32,
         y: f32,
         parent_z: i16,
-        best: &mut Option<(i16, ActionId)>,
+        best: &mut Option<(i16, Option<ActionId>)>,
     ) {
         let Some(node) = self.nodes[idx].as_ref() else {
             return;
@@ -56,20 +96,19 @@ impl UiTree {
             return;
         }
 
-        let effective_z = parent_z.max(node.style.z_index);
+        let effective_z = compute_effective_z(node, parent_z);
+        let child_z = child_layer_z(node, effective_z);
         for &c_idx in node.children.iter().rev() {
-            self.hit_test_node(c_idx, x, y, effective_z, best);
+            self.hit_test_node(c_idx, x, y, child_z, best);
         }
 
-        if rect.contains(x, y) {
-            if let Some(action) = node.on_click {
-                let replace = match *best {
-                    None => true,
-                    Some((bz, _)) => effective_z > bz,
-                };
-                if replace {
-                    *best = Some((effective_z, action));
-                }
+        if rect.contains(x, y) && (node.on_click.is_some() || node.stop_pointer) {
+            let replace = match *best {
+                None => true,
+                Some((bz, _)) => effective_z > bz,
+            };
+            if replace {
+                *best = Some((effective_z, node.on_click));
             }
         }
     }
@@ -139,7 +178,7 @@ impl UiTree {
             return;
         }
 
-        let effective_z = parent_z.max(node.style.z_index);
+        let effective_z = compute_effective_z(node, parent_z);
         let next_clip = if node.style.overflow == Overflow::Hidden {
             rect.intersect(&clip)
         } else {
@@ -240,11 +279,12 @@ impl UiTree {
             });
         }
 
+        let child_z = child_layer_z(node, effective_z);
         for &c_idx in &node.children {
             self.collect_node(
                 c_idx,
                 next_clip,
-                effective_z,
+                child_z,
                 hovered_action,
                 focused_action,
                 focus_ring_color,

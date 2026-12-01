@@ -102,7 +102,7 @@ pub(super) fn open_device_with_cache(
             label: Some("ZeroUI Device"),
             required_features,
             required_limits: wgpu::Limits::default(),
-            memory_hints: wgpu::MemoryHints::Performance,
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
         },
         None,
     ))
@@ -117,7 +117,7 @@ pub(super) fn load_or_create_pipeline_cache(
 ) -> (Option<wgpu::PipelineCache>, std::path::PathBuf, bool) {
     let info = adapter.get_info();
     let cache_path = std::env::temp_dir().join(format!(
-        "zeroui_pipeline_cache_{:04x}_{:04x}.bin",
+        "zeroui_pipeline_cache_v2_{:04x}_{:04x}.bin",
         info.vendor, info.device
     ));
     if !supports_cache {

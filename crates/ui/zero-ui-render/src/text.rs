@@ -70,6 +70,8 @@ struct GlyphAtlas {
     swash_cache: SwashCache,
     atlas_r8: Vec<u8>,
     atlas_dirty: bool,
+    atlas_reset_in_pass: bool,
+    system_fonts_loaded: bool,
     dirty_y_min: u32,
     dirty_y_max: u32,
     cursor_x: u32,
@@ -78,7 +80,7 @@ struct GlyphAtlas {
     entries: HashMap<CacheKey, Option<AtlasEntry>>,
 }
 
-fn create_fast_font_system() -> FontSystem {
+fn create_fast_font_system() -> (FontSystem, bool) {
     #[cfg(target_os = "windows")]
     {
         let mut db = cosmic_text::fontdb::Database::new();
@@ -88,9 +90,13 @@ fn create_fast_font_system() -> FontSystem {
         let fonts_dir = windir.join("Fonts");
         for file in [
             "segoeui.ttf",
+            "seguisb.ttf",
             "segoeuib.ttf",
+            "segoeuii.ttf",
             "consola.ttf",
             "consolab.ttf",
+            "CascadiaMono.ttf",
+            "CascadiaCode.ttf",
             "arial.ttf",
             "arialbd.ttf",
             "seguisym.ttf",
@@ -103,19 +109,25 @@ fn create_fast_font_system() -> FontSystem {
         db.set_sans_serif_family("Segoe UI");
         db.set_monospace_family("Consolas");
         if db.faces().count() >= 2 {
-            return FontSystem::new_with_locale_and_db("en-US".to_string(), db);
+            return (
+                FontSystem::new_with_locale_and_db("en-US".to_string(), db),
+                false,
+            );
         }
     }
-    FontSystem::new()
+    (FontSystem::new(), true)
 }
 
 impl GlyphAtlas {
     fn new() -> Self {
+        let (font_system, system_fonts_loaded) = create_fast_font_system();
         Self {
-            font_system: create_fast_font_system(),
+            font_system,
             swash_cache: SwashCache::new(),
             atlas_r8: vec![0u8; (ATLAS_SIZE * ATLAS_SIZE) as usize],
             atlas_dirty: true,
+            atlas_reset_in_pass: false,
+            system_fonts_loaded,
             dirty_y_min: 0,
             dirty_y_max: ATLAS_SIZE,
             cursor_x: 1,
@@ -186,6 +198,7 @@ impl GlyphAtlas {
             self.shelf_h = 0;
             self.dirty_y_min = 0;
             self.dirty_y_max = ATLAS_SIZE;
+            self.atlas_reset_in_pass = true;
         }
 
         let ax = self.cursor_x;
@@ -248,7 +261,7 @@ impl GlyphAtlas {
     }
 }
 
-/// Unified single-pass text measurement, shaping, and shelf-packed RGBA8 glyph atlas powered by `cosmic-text`.
+/// Unified single-pass text measurement, shaping, and shelf-packed R8Unorm glyph atlas powered by `cosmic-text`.
 pub struct TextEngine {
     atlas: GlyphAtlas,
     scale_factor: f32,
@@ -295,6 +308,23 @@ impl TextEngine {
 
     pub fn take_dirty_atlas_rect(&mut self) -> Option<DirtyAtlasSlice<'_>> {
         self.atlas.take_dirty_rect()
+    }
+
+    #[inline]
+    pub fn begin_text_pass(&mut self) {
+        self.atlas.atlas_reset_in_pass = false;
+    }
+
+    #[inline]
+    pub fn take_atlas_reset(&mut self) -> bool {
+        std::mem::replace(&mut self.atlas.atlas_reset_in_pass, false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn force_atlas_near_full(&mut self) {
+        self.atlas.cursor_x = ATLAS_SIZE - 4;
+        self.atlas.cursor_y = ATLAS_SIZE - 4;
+        self.atlas.shelf_h = 4;
     }
 
     fn find_slot(
@@ -387,6 +417,17 @@ impl TextEngine {
         };
         buffer.set_text(&mut self.atlas.font_system, text, attrs, shaping);
         buffer.shape_until_scroll(&mut self.atlas.font_system, false);
+        if !text.is_ascii() && !self.atlas.system_fonts_loaded {
+            let has_missing_glyph = buffer
+                .layout_runs()
+                .any(|run| run.glyphs.iter().any(|g| g.glyph_id == 0));
+            if has_missing_glyph {
+                self.atlas.font_system.db_mut().load_system_fonts();
+                self.atlas.system_fonts_loaded = true;
+                buffer.set_text(&mut self.atlas.font_system, text, attrs, shaping);
+                buffer.shape_until_scroll(&mut self.atlas.font_system, false);
+            }
+        }
         self.shape_calls += 1;
 
         let mut phys_w = 0.0f32;

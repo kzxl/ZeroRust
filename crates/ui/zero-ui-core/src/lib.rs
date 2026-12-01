@@ -363,4 +363,141 @@ mod tests {
         assert!((dl.quads[1].rect.x - 80.0).abs() < 0.01);
         assert!((dl.quads[1].rect.y - 50.0).abs() < 0.01);
     }
+
+    #[test]
+    fn scroll_offset_update_shifts_children_without_taffy_relayout() {
+        let make = |sx: f32, sy: f32| {
+            col()
+                .w(300.0)
+                .h(120.0)
+                .clip()
+                .scroll_x(sx)
+                .scroll_y(sy)
+                .child(box_el().w(400.0).h(60.0).no_shrink().bg(Color::hex(0x0284C7)))
+        };
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(make(0.0, 0.0), 300.0, 120.0, &mut measurer);
+
+        tree.build_and_layout(make(15.0, 24.0), 300.0, 120.0, &mut measurer);
+        let stats = tree.last_reconcile_stats();
+        assert!(stats.layout_skipped, "scroll-only update must skip Taffy solver");
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 300.0, 120.0), None, false, &mut dl);
+        assert_eq!(dl.quads.len(), 1);
+        assert!((dl.quads[0].rect.x - (-15.0)).abs() < 0.01);
+        assert!((dl.quads[0].rect.y - (-24.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn modal_stop_pointer_and_focus_trap_isolate_interaction() {
+        let dialog = col()
+            .w(200.0)
+            .h(120.0)
+            .z_index(101)
+            .stop_pointer()
+            .focus_trap()
+            .child(box_el().w(80.0).h(30.0).on_click(91));
+
+        let root = col()
+            .w(400.0)
+            .h(300.0)
+            .child(box_el().w(100.0).h(30.0).on_click(1))
+            .child(
+                box_el()
+                    .absolute()
+                    .top(0.0)
+                    .left(0.0)
+                    .fill()
+                    .z_index(100)
+                    .stop_pointer()
+                    .items_center()
+                    .justify_center()
+                    .on_click(90)
+                    .child(dialog),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 400.0, 300.0, &mut measurer);
+
+        // Dialog is centered at (100..300, 90..210); button at (100..180, 90..120).
+        assert_eq!(tree.hit_test(120.0, 105.0), Some(91));
+        assert_eq!(tree.hit_test(250.0, 170.0), None);
+        assert_eq!(tree.hit_test(20.0, 15.0), Some(90));
+        assert_eq!(tree.focusable_actions(), vec![91]);
+    }
+
+    #[test]
+    fn wrapped_text_reconcile_marks_dirty_when_text_exceeds_bounds() {
+        struct WrapMeasurer;
+        impl TextMeasurer for WrapMeasurer {
+            fn measure(
+                &mut self,
+                txt: &str,
+                _font_size: f32,
+                _bold: bool,
+                _mono: bool,
+                max_width: Option<f32>,
+            ) -> (f32, f32) {
+                let raw_w = (txt.chars().count() as f32 * 10.0).max(10.0);
+                match max_width {
+                    Some(mw) if raw_w > mw => {
+                        let lines = (raw_w / mw.max(10.0)).ceil();
+                        (mw, lines * 16.0)
+                    }
+                    _ => (raw_w, 16.0),
+                }
+            }
+        }
+
+        let make = |s: &str| col().w(100.0).child(text(s));
+        let mut tree = UiTree::new();
+        let mut measurer = WrapMeasurer;
+        tree.build_and_layout(make("0123456789abcde"), 100.0, 200.0, &mut measurer);
+
+        let mut dl1 = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 100.0, 200.0), None, false, &mut dl1);
+        let h1 = dl1.texts[0].rect.h;
+        assert!((h1 - 32.0).abs() < 0.01);
+
+        tree.build_and_layout(
+            make("0123456789abcdefghij0123456789"),
+            100.0,
+            200.0,
+            &mut measurer,
+        );
+        assert!(!tree.last_reconcile_stats().layout_skipped);
+        let mut dl2 = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 100.0, 200.0), None, false, &mut dl2);
+        assert!(dl2.texts[0].rect.h > h1);
+    }
+
+    #[test]
+    fn absolute_overlay_without_z_index_auto_promotes_layer() {
+        let root = col()
+            .w(200.0)
+            .h(100.0)
+            .child(box_el().w(100.0).h(30.0).bg(Color::hex(0xFFFFFF)))
+            .child(
+                box_el()
+                    .absolute()
+                    .top(10.0)
+                    .left(10.0)
+                    .w(50.0)
+                    .h(20.0)
+                    .bg(Color::hex(0x0284C7)),
+            );
+
+        let mut tree = UiTree::new();
+        let mut measurer = SimpleTextMeasurer;
+        tree.build_and_layout(root, 200.0, 100.0, &mut measurer);
+
+        let mut dl = DrawList::default();
+        tree.collect_draw_list(Rect::new(0.0, 0.0, 200.0, 100.0), None, false, &mut dl);
+        assert!(dl.has_layers);
+        assert_eq!(dl.quad_layers, vec![0, 1]);
+    }
 }

@@ -17,17 +17,17 @@ pub(crate) fn tone_colors(tone: StatusTone, theme: &ZTheme) -> (Color, Color, Co
         StatusTone::Success => (
             theme.success.with_alpha(0.14),
             theme.success,
-            theme.success,
+            theme.semantic_success_fg(),
         ),
         StatusTone::Warning => (
             theme.warning.with_alpha(0.14),
             theme.warning,
-            theme.warning,
+            theme.semantic_warning_fg(),
         ),
         StatusTone::Danger => (
             theme.danger.with_alpha(0.14),
             theme.danger,
-            theme.danger,
+            theme.semantic_danger_fg(),
         ),
     }
 }

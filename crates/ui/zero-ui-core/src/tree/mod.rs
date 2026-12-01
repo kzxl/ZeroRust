@@ -59,6 +59,8 @@ pub(super) struct ArenaNode {
     pub(super) last_measured: Option<(f32, f32)>,
     pub(super) memo_key: Option<u64>,
     pub(super) a11y: Option<Box<A11yProps>>,
+    pub(super) stop_pointer: bool,
+    pub(super) focus_trap: bool,
 }
 
 /// Incremental retained-arena UI tree backed by `taffy` Flexbox layout, viewport culling, and layered hit-testing.
@@ -113,6 +115,7 @@ impl UiTree {
         let mut stats = ReconcileStats::default();
 
         let mut dirty_boundaries: Vec<usize> = Vec::new();
+        let mut scroll_only_roots: Vec<usize> = Vec::new();
         let (root_idx, root_dirty) = if let Some(existing_root) = self.root_idx {
             let dirty = self.reconcile_node(
                 existing_root,
@@ -120,6 +123,7 @@ impl UiTree {
                 measurer,
                 &mut stats,
                 &mut dirty_boundaries,
+                &mut scroll_only_roots,
             );
             (existing_root, dirty)
         } else {
@@ -132,6 +136,16 @@ impl UiTree {
             (vw - self.last_viewport.0).abs() > 0.01 || (vh - self.last_viewport.1).abs() > 0.01;
 
         if !root_dirty && !viewport_changed && dirty_boundaries.is_empty() {
+            if !scroll_only_roots.is_empty() {
+                scroll_only_roots.sort_unstable();
+                scroll_only_roots.dedup();
+                for &s_idx in &scroll_only_roots {
+                    if self.nodes.get(s_idx).and_then(|n| n.as_ref()).is_some() {
+                        let s_rect = self.rects[s_idx];
+                        self.flatten_rects_from_boundary(s_idx, s_rect);
+                    }
+                }
+            }
             stats.layout_skipped = true;
             self.last_stats = stats;
             return;
@@ -178,6 +192,18 @@ impl UiTree {
                     },
                 );
                 self.flatten_rects_from_boundary(b_idx, b_rect);
+            }
+            if !scroll_only_roots.is_empty() {
+                scroll_only_roots.sort_unstable();
+                scroll_only_roots.dedup();
+                for &s_idx in &scroll_only_roots {
+                    if !dirty_boundaries.contains(&s_idx)
+                        && self.nodes.get(s_idx).and_then(|n| n.as_ref()).is_some()
+                    {
+                        let s_rect = self.rects[s_idx];
+                        self.flatten_rects_from_boundary(s_idx, s_rect);
+                    }
+                }
             }
         }
 
@@ -227,6 +253,8 @@ impl UiTree {
             last_measured: measured,
             memo_key,
             a11y: el.a11y,
+            stop_pointer: el.stop_pointer,
+            focus_trap: el.focus_trap,
         });
         self.live_count += 1;
         stats.created_nodes += 1;
@@ -268,6 +296,7 @@ impl UiTree {
         measurer: &mut dyn TextMeasurer,
         stats: &mut ReconcileStats,
         dirty_boundaries: &mut Vec<usize>,
+        scroll_only_roots: &mut Vec<usize>,
     ) -> bool {
         if let Some(new_key) = el.memo_key {
             if self.nodes[idx].as_ref().and_then(|n| n.memo_key) == Some(new_key) {
@@ -284,6 +313,7 @@ impl UiTree {
             let mut node_dirty = false;
 
             let layout_style_changed = !node.style.layout_eq(&el.style);
+            let scroll_changed = !node.style.scroll_eq(&el.style);
             let font_changed = node.style.font_size.to_bits() != el.style.font_size.to_bits()
                 || node.style.bold != el.style.bold
                 || node.style.mono != el.style.mono;
@@ -293,11 +323,15 @@ impl UiTree {
                     .taffy
                     .set_style(node.taffy_id, to_taffy_style(&el.style));
                 node_dirty = true;
+            } else if scroll_changed {
+                scroll_only_roots.push(idx);
             }
             node.style = el.style;
             node.on_click = el.on_click;
             node.memo_key = el.memo_key;
             node.a11y = el.a11y;
+            node.stop_pointer = el.stop_pointer;
+            node.focus_trap = el.focus_trap;
 
             match (&mut node.kind, el.kind) {
                 (ElementKind::Text(old_txt), ElementKind::Text(new_txt)) => {
@@ -310,7 +344,11 @@ impl UiTree {
                             None,
                         );
                         *old_txt = new_txt;
-                        if node.last_measured != Some(new_m) {
+                        let cur_w = self.rects[idx].w;
+                        let may_wrap = cur_w <= 0.0
+                            || node.last_measured.is_none_or(|m| m.0 > cur_w + 1.0)
+                            || new_m.0 > cur_w + 1.0;
+                        if may_wrap || node.last_measured != Some(new_m) {
                             node.last_measured = Some(new_m);
                             let _ = self.taffy.mark_dirty(node.taffy_id);
                             node_dirty = true;
@@ -378,7 +416,14 @@ impl UiTree {
         for pos in 0..common {
             let child_el = iter.next().unwrap();
             let c_idx = self.nodes[idx].as_ref().unwrap().children[pos];
-            if self.reconcile_node(c_idx, child_el, measurer, stats, dirty_boundaries) {
+            if self.reconcile_node(
+                c_idx,
+                child_el,
+                measurer,
+                stats,
+                dirty_boundaries,
+                scroll_only_roots,
+            ) {
                 inner_dirty = true;
             }
         }
@@ -433,9 +478,14 @@ impl UiTree {
     }
 
     fn flatten_rects(&mut self, idx: usize, parent_x: f32, parent_y: f32) {
-        let (taffy_id, scroll_y, child_count) = {
+        let (taffy_id, scroll_x, scroll_y, child_count) = {
             let node = self.nodes[idx].as_ref().expect("flatten node exists");
-            (node.taffy_id, node.style.scroll_y, node.children.len())
+            (
+                node.taffy_id,
+                node.style.scroll_x,
+                node.style.scroll_y,
+                node.children.len(),
+            )
         };
         let layout = self.taffy.layout(taffy_id).copied().unwrap_or_default();
         let abs = Rect {
@@ -446,23 +496,25 @@ impl UiTree {
         };
         self.rects[idx] = abs;
 
+        let child_origin_x = abs.x - scroll_x;
         let child_origin_y = abs.y - scroll_y;
         for c in 0..child_count {
             let c_idx = self.nodes[idx].as_ref().unwrap().children[c];
-            self.flatten_rects(c_idx, abs.x, child_origin_y);
+            self.flatten_rects(c_idx, child_origin_x, child_origin_y);
         }
     }
 
     fn flatten_rects_from_boundary(&mut self, idx: usize, boundary_rect: Rect) {
-        let (scroll_y, child_count) = {
+        let (scroll_x, scroll_y, child_count) = {
             let node = self.nodes[idx].as_ref().expect("boundary node exists");
-            (node.style.scroll_y, node.children.len())
+            (node.style.scroll_x, node.style.scroll_y, node.children.len())
         };
         self.rects[idx] = boundary_rect;
+        let child_origin_x = boundary_rect.x - scroll_x;
         let child_origin_y = boundary_rect.y - scroll_y;
         for c in 0..child_count {
             let c_idx = self.nodes[idx].as_ref().unwrap().children[c];
-            self.flatten_rects(c_idx, boundary_rect.x, child_origin_y);
+            self.flatten_rects(c_idx, child_origin_x, child_origin_y);
         }
     }
 }

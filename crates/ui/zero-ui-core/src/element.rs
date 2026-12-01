@@ -92,6 +92,8 @@ pub struct Element {
     pub tag: Option<&'static str>,
     pub memo_key: Option<u64>,
     pub a11y: Option<Box<A11yProps>>,
+    pub stop_pointer: bool,
+    pub focus_trap: bool,
 }
 
 impl Element {
@@ -105,6 +107,8 @@ impl Element {
             tag: None,
             memo_key: None,
             a11y: None,
+            stop_pointer: false,
+            focus_trap: false,
         }
     }
 
@@ -274,8 +278,23 @@ impl Element {
         self
     }
 
+    pub fn scroll_x(mut self, offset_x: f32) -> Self {
+        self.style.scroll_x = offset_x.max(0.0);
+        self
+    }
+
     pub fn scroll_y(mut self, offset_y: f32) -> Self {
         self.style.scroll_y = offset_y.max(0.0);
+        self
+    }
+
+    pub fn stop_pointer(mut self) -> Self {
+        self.stop_pointer = true;
+        self
+    }
+
+    pub fn focus_trap(mut self) -> Self {
+        self.focus_trap = true;
         self
     }
 

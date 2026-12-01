@@ -91,8 +91,8 @@ impl ZTheme {
             selection_bg: Color::rgba_u8(2, 132, 199, 34),
             selection_fg: Color::hex(0xFFFFFF),
             text_primary: Color::hex(0x0F172A),
-            text_secondary: Color::hex(0x475569),
-            text_muted: Color::hex(0x64748B),
+            text_secondary: Color::hex(0x334155),
+            text_muted: Color::hex(0x475569),
             success: Color::hex(0x16A34A),
             warning: Color::hex(0xD97706),
             danger: Color::hex(0xDC2626),
@@ -114,10 +114,37 @@ impl ZTheme {
             selection_fg: Color::hex(0x0F172A),
             text_primary: Color::hex(0xF1F5F9),
             text_secondary: Color::hex(0x94A3B8),
-            text_muted: Color::hex(0x64748B),
+            text_muted: Color::hex(0x8B949E),
             success: Color::hex(0x22C55E),
             warning: Color::hex(0xF59E0B),
             danger: Color::hex(0xEF4444),
+        }
+    }
+
+    #[inline]
+    pub const fn semantic_success_fg(&self) -> Color {
+        if self.is_dark {
+            self.success
+        } else {
+            Color::hex(0x15803D)
+        }
+    }
+
+    #[inline]
+    pub const fn semantic_warning_fg(&self) -> Color {
+        if self.is_dark {
+            self.warning
+        } else {
+            Color::hex(0xB45309)
+        }
+    }
+
+    #[inline]
+    pub const fn semantic_danger_fg(&self) -> Color {
+        if self.is_dark {
+            self.danger
+        } else {
+            Color::hex(0xB91C1C)
         }
     }
 }

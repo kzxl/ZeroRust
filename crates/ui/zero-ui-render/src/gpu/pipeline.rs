@@ -5,7 +5,8 @@ use bytemuck::{Pod, Zeroable};
 #[derive(Copy, Clone, Pod, Zeroable)]
 pub(super) struct GlobalsUniform {
     pub(super) screen_size: [f32; 2],
-    pub(super) _pad: [f32; 2],
+    pub(super) is_srgb: u32,
+    pub(super) _pad: u32,
 }
 
 #[repr(C)]

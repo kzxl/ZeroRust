@@ -9,7 +9,7 @@ Sovereign pure-Rust desktop UI framework built inside `ZeroRust` (`winit` + `wgp
 | Crate | Responsibility |
 | --- | --- |
 | [`zero-ui-core`](../zero-ui-core) | Retained flat-arena `UiTree`, `taffy` Flexbox layout, Living Slate design tokens (`ZTheme`), viewport culling, reverse paint-order hit-testing |
-| [`zero-ui-render`](../zero-ui-render) | 2-draw-call instanced `wgpu` SDF rounded-rect + texture pipelines, cached `cosmic-text` measurement & shaping + 1024x1024 RGBA8 glyph atlas, direct BGRA32 upload |
+| [`zero-ui-render`](../zero-ui-render) | 2-draw-call instanced `wgpu` SDF rounded-rect + texture pipelines, cached `cosmic-text` measurement & shaping + 1024x1024 R8Unorm 1-byte glyph atlas, direct BGRA32 upload |
 | [`zero-ui`](.) | Window & event loop runner (`run`, `run_with_options`), modular widget suite (`widgets/`), keyboard/text input handling, headless smoke-test driver (`run_headless_smoke_test`) |
 
 ---

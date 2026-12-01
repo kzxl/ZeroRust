@@ -161,4 +161,33 @@ mod tests {
         gpu::collect_sorted_layers(&dl, &mut layers);
         assert_eq!(layers, vec![0, 20]);
     }
+
+    #[test]
+    fn atlas_overflow_sets_reset_flag_and_recovers_cleanly() {
+        let mut engine = TextEngine::new();
+        let cmd = TextCmd {
+            rect: Rect::new(0.0, 0.0, 240.0, 24.0),
+            text: "Overflow Test".to_string(),
+            color: ZTheme::clean_light().text_primary,
+            font_size: 14.0,
+            bold: false,
+            mono: false,
+            clip_rect: Rect::new(0.0, 0.0, 800.0, 600.0),
+        };
+        let mut out = Vec::new();
+        engine.begin_text_pass();
+        engine.force_atlas_near_full();
+        engine.layout_text_instances(&cmd, 1.0, &mut out);
+        assert!(
+            engine.take_atlas_reset(),
+            "overflowing atlas during pass must signal reset"
+        );
+
+        engine.begin_text_pass();
+        out.clear();
+        engine.layout_text_instances(&cmd, 1.0, &mut out);
+        assert!(!engine.take_atlas_reset());
+        assert!(!out.is_empty());
+        assert!(engine.take_dirty_atlas_rect().is_some());
+    }
 }
