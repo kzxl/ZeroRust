@@ -1,0 +1,21 @@
+[submodule "ZeroCore-rs"]
+	path = ZeroCore-rs
+	url = https://github.com/kzxl/ZeroCore-rs.git
+[submodule "ZeroMedia-rs"]
+	path = ZeroMedia-rs
+	url = https://github.com/kzxl/ZeroMedia-rs.git
+[submodule "ZeroCompute-rs"]
+	path = ZeroCompute-rs
+	url = https://github.com/kzxl/ZeroCompute-rs.git
+[submodule "ZeroIndustrial-rs"]
+	path = ZeroIndustrial-rs
+	url = https://github.com/kzxl/ZeroIndustrial-rs.git
+[submodule "ZeroEdge-rs"]
+	path = ZeroEdge-rs
+	url = https://github.com/kzxl/ZeroEdge-rs.git
+[submodule "ZeroConn-rs"]
+	path = ZeroConn-rs
+	url = https://github.com/kzxl/ZeroConn-rs.git
+[submodule "ZeroUI-rs"]
+	path = ZeroUI-rs
+	url = https://github.com/kzxl/ZeroUI-rs.git

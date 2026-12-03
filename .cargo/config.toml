@@ -1,0 +1,17 @@
+[build]
+target-dir = "target"
+
+[patch."https://github.com/kzxl/ZeroCore-rs.git"]
+zero-core = { path = "ZeroCore-rs/crates/zero-core" }
+zero-concurrency = { path = "ZeroCore-rs/crates/zero-concurrency" }
+zero-ext-abi = { path = "ZeroCore-rs/crates/zero-ext-abi" }
+zero-simd = { path = "ZeroCore-rs/crates/zero-simd" }
+
+[patch."https://github.com/kzxl/ZeroMedia-rs.git"]
+zero-image = { path = "ZeroMedia-rs/crates/zero-image" }
+zero-image-ffi = { path = "ZeroMedia-rs/crates/zero-image-ffi" }
+zero-ext-codecs = { path = "ZeroMedia-rs/crates/zero-ext-codecs" }
+zero-ext-wic = { path = "ZeroMedia-rs/crates/zero-ext-wic" }
+zero-photo = { path = "ZeroMedia-rs/crates/zero-photo" }
+zero-vision = { path = "ZeroMedia-rs/crates/zero-vision" }
+zero-graphics-ffi = { path = "ZeroMedia-rs/crates/zero-graphics-ffi" }
