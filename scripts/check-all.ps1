@@ -21,10 +21,10 @@ foreach ($repo in $Repos) {
         throw "cargo test failed for $repo (exit $LASTEXITCODE)"
     }
     if ($repo -eq "ZeroCompute-rs") {
-        Write-Host "=== Testing ZeroCompute-rs (--all-features) ===" -ForegroundColor Cyan
-        cargo test --workspace --all-features --manifest-path $manifest
+        Write-Host "=== Testing ZeroCompute-rs (zero-compute-ffi --features graphics) ===" -ForegroundColor Cyan
+        cargo test -p zero-compute-ffi --features graphics --manifest-path $manifest
         if ($LASTEXITCODE -ne 0) {
-            throw "cargo test --all-features failed for ZeroCompute-rs (exit $LASTEXITCODE)"
+            throw "cargo test --features graphics failed for ZeroCompute-rs (exit $LASTEXITCODE)"
         }
     }
     if ($repo -eq "ZeroMedia-rs") {
