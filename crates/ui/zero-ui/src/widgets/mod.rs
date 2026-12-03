@@ -34,5 +34,5 @@ pub use navigation::{
     z_divider_h, z_divider_v, z_modal, z_scroll_view, z_scroll_view_interactive, z_sidebar_item,
     z_splitter_h, z_splitter_v, z_tabs, z_window_titlebar, MenuItem,
 };
-pub use text_area::{z_textarea, TextAreaState};
+pub use text_area::{z_textarea, TextAreaLayout, TextAreaState};
 pub use text_input::{z_text_input, z_text_input_state, z_text_input_styled, InputStyle, TextInputState};

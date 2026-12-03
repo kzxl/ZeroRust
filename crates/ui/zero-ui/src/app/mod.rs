@@ -1,4 +1,4 @@
-mod runner;
+pub(crate) mod runner;
 
 use std::path::PathBuf;
 use std::sync::Arc;

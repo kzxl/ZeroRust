@@ -21,7 +21,7 @@ pub use widgets::{
     z_text_input, z_text_input_state, z_text_input_styled, z_textarea, z_toast, z_toggle_button,
     z_tooltip, z_tree_view, z_tree_view_custom, z_virtual_table, z_window_titlebar, ButtonStyle,
     CardStyle, DataGridColumn, DataGridConfig, InputStyle, MenuItem, SortDirection, StatusTone,
-    TableColumn, TextAreaState, TextInputState, TreeNodeItem, ZButton, ZCard, ZIcon,
+    TableColumn, TextAreaLayout, TextAreaState, TextInputState, TreeNodeItem, ZButton, ZCard, ZIcon,
 };
 pub use winit::keyboard::KeyCode;
 pub use zero_ui_core::*;
@@ -924,5 +924,201 @@ mod tests {
         ctx.remove_image(handle);
         assert!(ctx.pending_uploads.is_empty());
         assert!(ctx.pending_removals.is_empty());
+    }
+
+    #[test]
+    fn unidentified_unicode_and_named_keys_route_cleanly_for_ime() {
+        use winit::keyboard::{Key, NamedKey};
+
+        let none = KeyModifiers::default();
+        let shift = KeyModifiers {
+            shift: true,
+            ..Default::default()
+        };
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+        let alt_gr = KeyModifiers {
+            ctrl: true,
+            alt: true,
+            ..Default::default()
+        };
+
+        assert_eq!(
+            app::runner::extract_printable_text(
+                &Key::Character("á".into()),
+                Some("á"),
+                none,
+                true,
+            ),
+            Some("á".to_string())
+        );
+        assert_eq!(
+            app::runner::extract_printable_text(
+                &Key::Character("ế".into()),
+                None,
+                none,
+                true,
+            ),
+            Some("ế".to_string())
+        );
+        assert_eq!(
+            app::runner::extract_printable_text(
+                &Key::Character("Đ".into()),
+                Some("Đ"),
+                shift,
+                true,
+            ),
+            Some("Đ".to_string())
+        );
+        assert_eq!(
+            app::runner::extract_printable_text(
+                &Key::Character("a".into()),
+                Some("a"),
+                ctrl,
+                true,
+            ),
+            None
+        );
+        assert_eq!(
+            app::runner::extract_printable_text(
+                &Key::Character("€".into()),
+                Some("€"),
+                alt_gr,
+                true,
+            ),
+            Some("€".to_string())
+        );
+        assert_eq!(
+            app::runner::map_named_key_fallback(&Key::Named(NamedKey::Backspace)),
+            Some(KeyCode::Backspace)
+        );
+    }
+
+    #[test]
+    fn text_area_handles_unikey_vietnamese_sequence_and_mid_string_editing() {
+        let mut ta = TextAreaState::default();
+        ta.set_focused(true);
+        let none = KeyModifiers::default();
+
+        // Simulate Telex "tieesng" via UniKey: t, i, e, (e -> BS + ê), n, g, (s -> BSx3 + ếng)
+        for s in ["t", "i", "e"] {
+            ta.handle_event(&AppEvent::TextInput(s.to_string()), none);
+        }
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), none);
+        ta.handle_event(&AppEvent::TextInput("ê".to_string()), none);
+        for s in ["n", "g"] {
+            ta.handle_event(&AppEvent::TextInput(s.to_string()), none);
+        }
+        for _ in 0..3 {
+            ta.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), none);
+        }
+        for s in ["ế", "n", "g"] {
+            ta.handle_event(&AppEvent::TextInput(s.to_string()), none);
+        }
+        assert_eq!(ta.value, "tiếng");
+
+        // Move cursor into the middle ("ti" | "ếng") and insert + delete cleanly at UTF-8 boundary.
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::Home), none);
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::ArrowRight), none);
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::ArrowRight), none);
+        ta.handle_event(&AppEvent::TextInput("ệ".to_string()), none);
+        assert_eq!(ta.value, "tiệếng");
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), none);
+        assert_eq!(ta.value, "tiếng");
+    }
+
+    #[test]
+    fn text_area_pointer_click_drag_double_click_and_ctrl_word_ops_work() {
+        let mut ta = TextAreaState::default();
+        ta.value = "SELECT Id\nFROM Tiếng_Việt\nORDER BY Id".to_string();
+        let layout = TextAreaLayout {
+            left_pad: 44.0,
+            top_pad: 8.0,
+            line_step: 19.0,
+            char_width: 7.0,
+            visible_lines: 4,
+            footer_height: 20.0,
+        };
+        let rect = Rect::new(10.0, 20.0, 400.0, 140.0);
+        let none = KeyModifiers::default();
+        let ctrl = KeyModifiers {
+            ctrl: true,
+            ..Default::default()
+        };
+
+        // Click on line 2 ("FROM Tiếng_Việt"), after "FROM Ti" (char index 7 -> x = 10 + 44 + 7*7 = 103, y = 20 + 8 + 19 + 5 = 52).
+        ta.handle_event_for_action_with_layout(
+            99,
+            &AppEvent::PointerDown {
+                action: 99,
+                x: 103.0,
+                y: 52.0,
+                rect,
+            },
+            none,
+            layout,
+        );
+        assert!(ta.focused);
+        assert_eq!(ta.line_col(), (2, 8));
+
+        // Double click selects the Vietnamese identifier "Tiếng_Việt".
+        ta.handle_event_for_action_with_layout(
+            99,
+            &AppEvent::DoubleClick {
+                action: Some(99),
+                x: 103.0,
+                y: 52.0,
+            },
+            none,
+            layout,
+        );
+        assert_eq!(ta.selected_text(), Some("Tiếng_Việt"));
+
+        // Drag from line 1 col 7 ("Id") to line 2 col 4 ("FROM").
+        ta.handle_event_for_action_with_layout(
+            99,
+            &AppEvent::PointerDown {
+                action: 99,
+                x: 10.0 + 44.0 + 7.0 * 7.0,
+                y: 20.0 + 8.0 + 5.0,
+                rect,
+            },
+            none,
+            layout,
+        );
+        ta.handle_event_for_action_with_layout(
+            99,
+            &AppEvent::PointerDrag {
+                action: 99,
+                x: 10.0 + 44.0 + 4.0 * 7.0,
+                y: 52.0,
+                dx: 0.0,
+                dy: 20.0,
+                rect,
+            },
+            none,
+            layout,
+        );
+        assert_eq!(ta.selected_text(), Some("Id\nFROM"));
+
+        // Click below last line clamps cleanly to end of buffer, then Ctrl+ArrowLeft + Ctrl+Backspace works.
+        ta.handle_event_for_action_with_layout(
+            99,
+            &AppEvent::PointerDown {
+                action: 99,
+                x: 120.0,
+                y: 130.0,
+                rect,
+            },
+            none,
+            layout,
+        );
+        assert_eq!(ta.cursor, ta.value.len());
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::ArrowLeft), ctrl);
+        assert_eq!(&ta.value[ta.cursor..], "Id");
+        ta.handle_event(&AppEvent::KeyPress(KeyCode::Backspace), ctrl);
+        assert_eq!(ta.value, "SELECT Id\nFROM Tiếng_Việt\nORDER Id");
     }
 }

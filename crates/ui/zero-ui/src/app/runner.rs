@@ -7,10 +7,57 @@ use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::{CursorIcon, Window, WindowId};
 use zero_ui_core::{ActionId, CursorKind, DrawList, Rect, UiTree, ZTheme};
 use zero_ui_render::{GpuPreInit, GpuRenderer, RenderTimings, TextEngine};
+
+#[inline]
+pub(crate) fn map_named_key_fallback(logical_key: &Key) -> Option<KeyCode> {
+    match logical_key {
+        Key::Named(NamedKey::Backspace) => Some(KeyCode::Backspace),
+        Key::Named(NamedKey::Delete) => Some(KeyCode::Delete),
+        Key::Named(NamedKey::Enter) => Some(KeyCode::Enter),
+        Key::Named(NamedKey::Escape) => Some(KeyCode::Escape),
+        Key::Named(NamedKey::ArrowLeft) => Some(KeyCode::ArrowLeft),
+        Key::Named(NamedKey::ArrowRight) => Some(KeyCode::ArrowRight),
+        Key::Named(NamedKey::ArrowUp) => Some(KeyCode::ArrowUp),
+        Key::Named(NamedKey::ArrowDown) => Some(KeyCode::ArrowDown),
+        Key::Named(NamedKey::Home) => Some(KeyCode::Home),
+        Key::Named(NamedKey::End) => Some(KeyCode::End),
+        _ => None,
+    }
+}
+
+#[inline]
+pub(crate) fn extract_printable_text(
+    logical_key: &Key,
+    text: Option<&str>,
+    modifiers: KeyModifiers,
+    allow_logical_fallback: bool,
+) -> Option<String> {
+    let allow_text =
+        ((!modifiers.ctrl && !modifiers.alt) || (modifiers.ctrl && modifiers.alt)) && !modifiers.super_key;
+    if !allow_text {
+        return None;
+    }
+    let raw = text.or_else(|| {
+        if allow_logical_fallback {
+            match logical_key {
+                Key::Character(s) => Some(s.as_str()),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    })?;
+    let printable: String = raw.chars().filter(|c| !c.is_control()).collect();
+    if printable.is_empty() {
+        None
+    } else {
+        Some(printable)
+    }
+}
 
 #[inline]
 fn map_winit_cursor(c: CursorKind) -> CursorIcon {
@@ -588,47 +635,68 @@ impl<A: ZApplication> ApplicationHandler<UserEvent> for RunnerState<A> {
             },
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
-                    if let PhysicalKey::Code(code) = event.physical_key {
-                        if code == KeyCode::F12 {
-                            self.ctx.inspector_enabled = !self.ctx.inspector_enabled;
-                        } else if code == KeyCode::Tab {
-                            self.cycle_focus(self.ctx.modifiers.shift);
-                            self.a11y_dirty = true;
-                        } else if (code == KeyCode::Enter || code == KeyCode::Space)
-                            && !self.ctx.modifiers.ctrl
-                            && !self.ctx.modifiers.alt
-                            && !self.ctx.modifiers.super_key
-                            && self
-                                .ctx
-                                .focused_action
-                                .is_some_and(|act| !self.tree.is_text_input_action(act))
-                        {
-                            if let Some(focused) = self.ctx.focused_action {
-                                self.app.update(AppEvent::Click(focused), &mut self.ctx);
+                    match event.physical_key {
+                        PhysicalKey::Code(code) => {
+                            if code == KeyCode::F12 {
+                                self.ctx.inspector_enabled = !self.ctx.inspector_enabled;
+                            } else if code == KeyCode::Tab {
+                                self.cycle_focus(self.ctx.modifiers.shift);
+                                self.a11y_dirty = true;
+                            } else if (code == KeyCode::Enter || code == KeyCode::Space)
+                                && !self.ctx.modifiers.ctrl
+                                && !self.ctx.modifiers.alt
+                                && !self.ctx.modifiers.super_key
+                                && self
+                                    .ctx
+                                    .focused_action
+                                    .is_some_and(|act| !self.tree.is_text_input_action(act))
+                            {
+                                if let Some(focused) = self.ctx.focused_action {
+                                    self.app.update(AppEvent::Click(focused), &mut self.ctx);
+                                    self.flush_gpu_resources();
+                                    self.layout_dirty = true;
+                                    self.a11y_dirty = true;
+                                }
+                            } else {
+                                self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
+                                if let Some(printable) = extract_printable_text(
+                                    &event.logical_key,
+                                    event.text.as_deref(),
+                                    self.ctx.modifiers,
+                                    false,
+                                ) {
+                                    self.app
+                                        .update(AppEvent::TextInput(printable), &mut self.ctx);
+                                }
                                 self.flush_gpu_resources();
                                 self.layout_dirty = true;
                                 self.a11y_dirty = true;
                             }
-                        } else {
-                            self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
-                            if !self.ctx.modifiers.ctrl
-                                && !self.ctx.modifiers.alt
-                                && !self.ctx.modifiers.super_key
-                            {
-                                if let Some(txt) = &event.text {
-                                    let printable: String =
-                                        txt.chars().filter(|c| !c.is_control()).collect();
-                                    if !printable.is_empty() {
-                                        self.app
-                                            .update(AppEvent::TextInput(printable), &mut self.ctx);
-                                    }
-                                }
-                            }
-                            self.flush_gpu_resources();
-                            self.layout_dirty = true;
-                            self.a11y_dirty = true;
+                            self.request_redraw();
                         }
-                        self.request_redraw();
+                        PhysicalKey::Unidentified(_) => {
+                            let mut handled = false;
+                            if let Some(code) = map_named_key_fallback(&event.logical_key) {
+                                self.app.update(AppEvent::KeyPress(code), &mut self.ctx);
+                                handled = true;
+                            }
+                            if let Some(printable) = extract_printable_text(
+                                &event.logical_key,
+                                event.text.as_deref(),
+                                self.ctx.modifiers,
+                                true,
+                            ) {
+                                self.app
+                                    .update(AppEvent::TextInput(printable), &mut self.ctx);
+                                handled = true;
+                            }
+                            if handled {
+                                self.flush_gpu_resources();
+                                self.layout_dirty = true;
+                                self.a11y_dirty = true;
+                                self.request_redraw();
+                            }
+                        }
                     }
                 }
             }
