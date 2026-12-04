@@ -8,7 +8,8 @@ $Repos = @(
     "ZeroIndustrial-rs",
     "ZeroEdge-rs",
     "ZeroConn-rs",
-    "ZeroUI-rs"
+    "ZeroUI-rs",
+    "ZeroDesktop-rs"
 )
 
 $Results = @()

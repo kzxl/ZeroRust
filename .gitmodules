@@ -19,3 +19,6 @@
 [submodule "ZeroUI-rs"]
 	path = ZeroUI-rs
 	url = https://github.com/kzxl/ZeroUI-rs.git
+[submodule "ZeroDesktop-rs"]
+	path = ZeroDesktop-rs
+	url = https://github.com/kzxl/ZeroDesktop-rs.git
