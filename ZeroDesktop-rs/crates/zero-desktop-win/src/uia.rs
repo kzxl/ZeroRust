@@ -20,7 +20,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationRangeValuePattern, IUIAutomationScrollItemPattern, IUIAutomationScrollPattern,
     IUIAutomationSelectionItemPattern, IUIAutomationSelectionPattern, IUIAutomationTablePattern,
     IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
-    ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, TreeScope_Element,
+    ScrollAmount_LargeIncrement, ScrollAmount_NoAmount, TreeScope_Element, TreeScope_Subtree,
     UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
     UIA_ClassNamePropertyId, UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId,
     UIA_CustomControlTypeId, UIA_DataGridControlTypeId, UIA_DataItemControlTypeId,
@@ -266,7 +266,12 @@ unsafe fn run_uia_worker(rx: mpsc::Receiver<UiaReq>) {
     let uia: Option<IUIAutomation> = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)
         .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER))
         .ok();
-    let cache_req = uia.as_ref().and_then(|u| build_cache_request(u).ok());
+    let cache_req = uia
+        .as_ref()
+        .and_then(|u| build_cache_request(u, TreeScope_Element).ok());
+    let cache_req_subtree = uia
+        .as_ref()
+        .and_then(|u| build_cache_request(u, TreeScope_Subtree).ok());
     let walker = uia.as_ref().and_then(|u| u.ControlViewWalker().ok());
 
     let mut last_hwnd: isize = 0;
@@ -299,8 +304,16 @@ unsafe fn run_uia_worker(rx: mpsc::Receiver<UiaReq>) {
                 only_interactive,
                 reply,
             } => {
-                let (nodes, captured) =
-                    do_snapshot(u, cr, w, hwnd, max_nodes, &query, only_interactive);
+                let (nodes, captured) = do_snapshot(
+                    u,
+                    cache_req_subtree.as_ref(),
+                    cr,
+                    w,
+                    hwnd,
+                    max_nodes,
+                    &query,
+                    only_interactive,
+                );
                 last_hwnd = hwnd;
                 last_elements = captured;
                 let _ = reply.send(nodes);
@@ -349,9 +362,17 @@ unsafe fn run_uia_worker(rx: mpsc::Receiver<UiaReq>) {
     }
 }
 
-unsafe fn build_cache_request(uia: &IUIAutomation) -> windows::core::Result<IUIAutomationCacheRequest> {
+unsafe fn build_cache_request(
+    uia: &IUIAutomation,
+    scope: windows::Win32::UI::Accessibility::TreeScope,
+) -> windows::core::Result<IUIAutomationCacheRequest> {
     let req = uia.CreateCacheRequest()?;
-    req.SetTreeScope(TreeScope_Element)?;
+    req.SetTreeScope(scope)?;
+    if scope == TreeScope_Subtree {
+        if let Ok(cond) = uia.ControlViewCondition() {
+            let _ = req.SetTreeFilter(&cond);
+        }
+    }
     for prop in [
         UIA_ControlTypePropertyId,
         UIA_NamePropertyId,
@@ -375,13 +396,14 @@ unsafe fn build_cache_request(uia: &IUIAutomation) -> windows::core::Result<IUIA
     ] {
         let _ = req.AddProperty(prop);
     }
-    let _ = req.AddPattern(UIA_ValuePatternId);
     Ok(req)
 }
 
+#[allow(clippy::too_many_arguments)]
 unsafe fn do_snapshot(
     uia: &IUIAutomation,
-    cr: &IUIAutomationCacheRequest,
+    cr_subtree: Option<&IUIAutomationCacheRequest>,
+    cr_elem: &IUIAutomationCacheRequest,
     walker: &IUIAutomationTreeWalker,
     hwnd: isize,
     max_nodes: usize,
@@ -396,9 +418,23 @@ unsafe fn do_snapshot(
     let max_nodes = if max_nodes == 0 { 120 } else { max_nodes.min(300) };
     let q = query.trim();
     let q_opt = if q.is_empty() { None } else { Some(q.to_ascii_lowercase()) };
+    let target_hwnd = HWND(hwnd as *mut core::ffi::c_void);
 
-    let Ok(root) = uia.ElementFromHandleBuildCache(HWND(hwnd as *mut core::ffi::c_void), cr) else {
-        return (result, captured);
+    let (root, use_cached_subtree) = if let Some(cr_sub) = cr_subtree {
+        match uia.ElementFromHandleBuildCache(target_hwnd, cr_sub) {
+            Ok(r) => (r, true),
+            Err(_) => {
+                let Ok(r) = uia.ElementFromHandleBuildCache(target_hwnd, cr_elem) else {
+                    return (result, captured);
+                };
+                (r, false)
+            }
+        }
+    } else {
+        let Ok(r) = uia.ElementFromHandleBuildCache(target_hwnd, cr_elem) else {
+            return (result, captured);
+        };
+        (r, false)
     };
 
     let mut queue: VecDeque<(IUIAutomationElement, usize)> = VecDeque::new();
@@ -414,7 +450,7 @@ unsafe fn do_snapshot(
         visited += 1;
 
         let (role, name, aid, cls, enabled, offscreen, focusable, rect_opt, patterns, val) =
-            read_element_info(&el);
+            read_element_info(&el, use_cached_subtree);
 
         let matches_query = match &q_opt {
             None => true,
@@ -455,12 +491,23 @@ unsafe fn do_snapshot(
         }
 
         if depth < 14 {
-            if let Ok(mut child) = walker.GetFirstChildElementBuildCache(&el, cr) {
+            if use_cached_subtree {
+                if let Ok(children) = el.GetCachedChildren() {
+                    if let Ok(len) = children.Length() {
+                        let cap = (len.max(0) as usize).min(180);
+                        for idx in 0..cap {
+                            if let Ok(child) = children.GetElement(idx as i32) {
+                                queue.push_back((child, depth + 1));
+                            }
+                        }
+                    }
+                }
+            } else if let Ok(mut child) = walker.GetFirstChildElementBuildCache(&el, cr_elem) {
                 let mut guard = 0usize;
                 while guard < 180 {
                     queue.push_back((child.clone(), depth + 1));
                     guard += 1;
-                    match walker.GetNextSiblingElementBuildCache(&child, cr) {
+                    match walker.GetNextSiblingElementBuildCache(&child, cr_elem) {
                         Ok(next) => child = next,
                         Err(_) => break,
                     }
@@ -475,6 +522,7 @@ unsafe fn do_snapshot(
 #[allow(clippy::type_complexity)]
 unsafe fn read_element_info(
     el: &IUIAutomationElement,
+    cached_only: bool,
 ) -> (
     String,
     String,
@@ -487,55 +535,85 @@ unsafe fn read_element_info(
     Vec<String>,
     String,
 ) {
-    let ct = el
-        .CachedControlType()
-        .or_else(|_| el.CurrentControlType())
-        .unwrap_or(UIA_CustomControlTypeId);
+    let ct = if cached_only {
+        el.CachedControlType().unwrap_or(UIA_CustomControlTypeId)
+    } else {
+        el.CachedControlType()
+            .or_else(|_| el.CurrentControlType())
+            .unwrap_or(UIA_CustomControlTypeId)
+    };
     let role = map_control_type(ct);
-    let name = el
-        .CachedName()
-        .or_else(|_| el.CurrentName())
-        .map(|s| safe_str(&s.to_string()))
-        .unwrap_or_default();
-    let aid = el
-        .CachedAutomationId()
-        .or_else(|_| el.CurrentAutomationId())
-        .map(|s| safe_str(&s.to_string()))
-        .unwrap_or_default();
-    let cls = el
-        .CachedClassName()
-        .or_else(|_| el.CurrentClassName())
-        .map(|s| safe_str(&s.to_string()))
-        .unwrap_or_default();
-    let enabled = el
-        .CachedIsEnabled()
-        .or_else(|_| el.CurrentIsEnabled())
-        .map(|b| b.as_bool())
-        .unwrap_or(true);
-    let offscreen = el
-        .CachedIsOffscreen()
-        .or_else(|_| el.CurrentIsOffscreen())
-        .map(|b| b.as_bool())
-        .unwrap_or(false);
-    let focusable = el
-        .CachedIsKeyboardFocusable()
-        .or_else(|_| el.CurrentIsKeyboardFocusable())
-        .map(|b| b.as_bool())
-        .unwrap_or(false);
+    let name = if cached_only {
+        el.CachedName().map(|s| safe_str(&s.to_string())).unwrap_or_default()
+    } else {
+        el.CachedName()
+            .or_else(|_| el.CurrentName())
+            .map(|s| safe_str(&s.to_string()))
+            .unwrap_or_default()
+    };
+    let aid = if cached_only {
+        el.CachedAutomationId()
+            .map(|s| safe_str(&s.to_string()))
+            .unwrap_or_default()
+    } else {
+        el.CachedAutomationId()
+            .or_else(|_| el.CurrentAutomationId())
+            .map(|s| safe_str(&s.to_string()))
+            .unwrap_or_default()
+    };
+    let cls = if cached_only {
+        el.CachedClassName()
+            .map(|s| safe_str(&s.to_string()))
+            .unwrap_or_default()
+    } else {
+        el.CachedClassName()
+            .or_else(|_| el.CurrentClassName())
+            .map(|s| safe_str(&s.to_string()))
+            .unwrap_or_default()
+    };
+    let enabled = if cached_only {
+        el.CachedIsEnabled().map(|b| b.as_bool()).unwrap_or(true)
+    } else {
+        el.CachedIsEnabled()
+            .or_else(|_| el.CurrentIsEnabled())
+            .map(|b| b.as_bool())
+            .unwrap_or(true)
+    };
+    let offscreen = if cached_only {
+        el.CachedIsOffscreen().map(|b| b.as_bool()).unwrap_or(false)
+    } else {
+        el.CachedIsOffscreen()
+            .or_else(|_| el.CurrentIsOffscreen())
+            .map(|b| b.as_bool())
+            .unwrap_or(false)
+    };
+    let focusable = if cached_only {
+        el.CachedIsKeyboardFocusable()
+            .map(|b| b.as_bool())
+            .unwrap_or(false)
+    } else {
+        el.CachedIsKeyboardFocusable()
+            .or_else(|_| el.CurrentIsKeyboardFocusable())
+            .map(|b| b.as_bool())
+            .unwrap_or(false)
+    };
 
-    let rect_opt = el
-        .CachedBoundingRectangle()
-        .or_else(|_| el.CurrentBoundingRectangle())
-        .ok()
-        .and_then(|r| {
-            let w = r.right - r.left;
-            let h = r.bottom - r.top;
-            if w > 0 && h > 0 {
-                Some([r.left, r.top, w, h])
-            } else {
-                None
-            }
-        });
+    let rect_avail = if cached_only {
+        el.CachedBoundingRectangle().ok()
+    } else {
+        el.CachedBoundingRectangle()
+            .or_else(|_| el.CurrentBoundingRectangle())
+            .ok()
+    };
+    let rect_opt = rect_avail.and_then(|r| {
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        if w > 0 && h > 0 {
+            Some([r.left, r.top, w, h])
+        } else {
+            None
+        }
+    });
 
     let mut patterns = Vec::new();
     for (prop, label) in [
@@ -560,7 +638,7 @@ unsafe fn read_element_info(
         if let Ok(v) = el.GetCachedPropertyValueEx(UIA_ValueValuePropertyId, true) {
             val = variant_to_string(&v);
         }
-        if val.is_empty() {
+        if !cached_only && val.is_empty() {
             if let Ok(pat) = el.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) {
                 if let Ok(bstr) = pat.CurrentValue() {
                     val = safe_str(&bstr.to_string());
@@ -568,7 +646,7 @@ unsafe fn read_element_info(
             }
         }
     }
-    if val.is_empty() && patterns.iter().any(|p| p == "Selection") {
+    if !cached_only && val.is_empty() && patterns.iter().any(|p| p == "Selection") {
         if let Ok(sel_pat) = el.GetCurrentPatternAs::<IUIAutomationSelectionPattern>(UIA_SelectionPatternId) {
             if let Ok(arr) = sel_pat.GetCurrentSelection() {
                 if let Ok(len) = arr.Length() {

@@ -13,7 +13,7 @@ use zero_input::{
 };
 
 use crate::act::{handle_act, handle_parallel, handle_plan_batch, resolve_lock_rect};
-use crate::codec::{load_image_bgra, load_image_gray8, save_bgra_png};
+use crate::codec::{load_image_bgra, save_bgra_png};
 use crate::observe::{handle_observe, parse_roi, HostState};
 
 pub fn dispatch_command(state: &HostState, cmd: &str, p: &Value) -> Result<Value, String> {
@@ -176,7 +176,7 @@ fn handle_match_template(state: &HostState, p: &Value) -> Result<Value, String> 
         frame.width as usize,
         frame.height as usize,
     );
-    let (tpl_gray, tw, th) = load_image_gray8(tpl_path)?;
+    let (tpl_gray, tw, th) = state.load_template_gray8_cached(tpl_path)?;
 
     let hits = find_template_multi_gray8(
         &search_gray,

@@ -1,5 +1,8 @@
 //! Zero-copy WinRT `Windows.Media.Ocr` engine using `IMemoryBufferByteAccess`.
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
 use serde::Serialize;
 use windows::core::Interface;
 use windows::Globalization::Language;
@@ -49,12 +52,43 @@ impl OcrOutput {
     }
 }
 
+static OCR_AVAILABLE: OnceLock<bool> = OnceLock::new();
+static OCR_ENGINE_CACHE: OnceLock<Mutex<HashMap<String, OcrEngine>>> = OnceLock::new();
+
+fn cached_ocr_engine(language_tag: &str) -> Option<OcrEngine> {
+    let key = language_tag.trim().to_ascii_lowercase();
+    let cache = OCR_ENGINE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(eng) = guard.get(&key) {
+            return Some(eng.clone());
+        }
+    }
+
+    let engine = if !key.is_empty() {
+        let tag_h = windows::core::HSTRING::from(language_tag.trim());
+        Language::CreateLanguage(&tag_h)
+            .ok()
+            .filter(|lang| OcrEngine::IsLanguageSupported(lang).unwrap_or(false))
+            .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang).ok())
+            .or_else(|| OcrEngine::TryCreateFromUserProfileLanguages().ok())
+    } else {
+        OcrEngine::TryCreateFromUserProfileLanguages().ok()
+    }?;
+
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(key, engine.clone());
+    }
+    Some(engine)
+}
+
 /// Checks if at least one WinRT OCR recognizer language is installed.
 pub fn is_winrt_ocr_available() -> bool {
-    unsafe {
-        let _ = RoInitialize(RO_INIT_MULTITHREADED);
-    }
-    OcrEngine::TryCreateFromUserProfileLanguages().is_ok()
+    *OCR_AVAILABLE.get_or_init(|| {
+        unsafe {
+            let _ = RoInitialize(RO_INIT_MULTITHREADED);
+        }
+        cached_ocr_engine("").is_some()
+    })
 }
 
 /// Returns all installed WinRT OCR recognizer BCP-47 language tags.
@@ -95,18 +129,7 @@ pub fn run_winrt_ocr_bgra32(
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
     }
 
-    let engine = if !language_tag.trim().is_empty() {
-        let tag_h = windows::core::HSTRING::from(language_tag.trim());
-        Language::CreateLanguage(&tag_h)
-            .ok()
-            .filter(|lang| OcrEngine::IsLanguageSupported(lang).unwrap_or(false))
-            .and_then(|lang| OcrEngine::TryCreateFromLanguage(&lang).ok())
-            .or_else(|| OcrEngine::TryCreateFromUserProfileLanguages().ok())
-    } else {
-        OcrEngine::TryCreateFromUserProfileLanguages().ok()
-    };
-
-    let Some(engine) = engine else {
+    let Some(engine) = cached_ocr_engine(language_tag) else {
         return OcrOutput::unavailable("no_ocr_language_installed");
     };
 
@@ -151,10 +174,15 @@ pub fn run_winrt_ocr_bgra32(
             if (dst_cap as usize) < needed {
                 return Err("SoftwareBitmap buffer too small".into());
             }
-            for y in 0..(height as usize) {
-                let s_row = &bgra[y * stride..y * stride + row_bytes];
-                let d_ptr = dst_ptr.add(start_off + y * dst_stride);
-                std::ptr::copy_nonoverlapping(s_row.as_ptr(), d_ptr, row_bytes);
+            if stride == dst_stride && start_off == 0 && (height as usize) > 0 {
+                let total = (height as usize - 1) * stride + row_bytes;
+                std::ptr::copy_nonoverlapping(bgra.as_ptr(), dst_ptr, total);
+            } else {
+                for y in 0..(height as usize) {
+                    let s_row = &bgra[y * stride..y * stride + row_bytes];
+                    let d_ptr = dst_ptr.add(start_off + y * dst_stride);
+                    std::ptr::copy_nonoverlapping(s_row.as_ptr(), d_ptr, row_bytes);
+                }
             }
         }
         let _ = mem_ref.Close();

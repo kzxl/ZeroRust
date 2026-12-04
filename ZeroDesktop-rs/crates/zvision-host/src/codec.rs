@@ -61,18 +61,13 @@ pub fn resize_bgra_if_needed(
 pub fn encode_jpeg_bgra(bgra: &[u8], width: u32, height: u32, quality: u8) -> Result<Vec<u8>, String> {
     let w = width as usize;
     let h = height as usize;
-    if bgra.len() < w * h * 4 {
+    let needed = w * h * 4;
+    if bgra.len() < needed {
         return Err("Buffer smaller than BGRA dimensions".into());
-    }
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for px in bgra[..w * h * 4].chunks_exact(4) {
-        rgb.push(px[2]);
-        rgb.push(px[1]);
-        rgb.push(px[0]);
     }
     let mut out = Vec::with_capacity((w * h) / 4);
     let enc = Encoder::new(&mut out, quality.clamp(1, 100));
-    enc.encode(&rgb, width as u16, height as u16, ColorType::Rgb)
+    enc.encode(&bgra[..needed], width as u16, height as u16, ColorType::Bgra)
         .map_err(|e| format!("JPEG encode error: {e}"))?;
     Ok(out)
 }

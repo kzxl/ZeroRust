@@ -1,8 +1,8 @@
 //! Shared host state, parallel `observe` pipeline, and frame diff cache.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 use zero_capture::{RawBgraFrame, Win32CaptureRouter};
@@ -13,7 +13,7 @@ use zero_graphics::desktop_vision::{
 };
 use zero_input::Win32PhysicalInjector;
 
-use crate::codec::{encode_jpeg_base64, resize_bgra_if_needed, save_jpeg_file};
+use crate::codec::{encode_jpeg_base64, load_image_gray8, resize_bgra_if_needed, save_jpeg_file};
 
 struct CachedFrame {
     w: u32,
@@ -24,11 +24,21 @@ struct CachedFrame {
     seq: u64,
 }
 
+struct CachedTemplate {
+    len: u64,
+    modified_ns: u128,
+    width: usize,
+    height: usize,
+    gray: Arc<Vec<u8>>,
+    seq: u64,
+}
+
 /// Thread-safe shared state for the persistent `zvision-host` process.
 pub struct HostState {
     pub capture_router: Mutex<Win32CaptureRouter>,
     pub physical: Mutex<Win32PhysicalInjector>,
     frame_cache: Mutex<(u64, HashMap<String, CachedFrame>)>,
+    template_cache: Mutex<(u64, HashMap<String, CachedTemplate>)>,
     last_uia_hash_by_hwnd: Mutex<HashMap<isize, String>>,
     capability_by_hwnd: Mutex<HashMap<isize, String>>,
 }
@@ -45,9 +55,56 @@ impl HostState {
             capture_router: Mutex::new(Win32CaptureRouter::new()),
             physical: Mutex::new(Win32PhysicalInjector::new()),
             frame_cache: Mutex::new((0, HashMap::new())),
+            template_cache: Mutex::new((0, HashMap::new())),
             last_uia_hash_by_hwnd: Mutex::new(HashMap::new()),
             capability_by_hwnd: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Loads and caches decoded grayscale template pixels keyed by `(len, modified_ns)`.
+    pub fn load_template_gray8_cached(&self, path: &str) -> Result<(Arc<Vec<u8>>, usize, usize), String> {
+        let meta = std::fs::metadata(path)
+            .map_err(|_| format!("invalid_argument: template_path does not exist: {path}"))?;
+        let len = meta.len();
+        let modified_ns = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+
+        if let Ok(guard) = self.template_cache.lock() {
+            if let Some(hit) = guard.1.get(path) {
+                if hit.len == len && hit.modified_ns == modified_ns {
+                    return Ok((Arc::clone(&hit.gray), hit.width, hit.height));
+                }
+            }
+        }
+
+        let (gray_vec, w, h) = load_image_gray8(path)?;
+        let gray = Arc::new(gray_vec);
+        if let Ok(mut guard) = self.template_cache.lock() {
+            let (seq, cache) = &mut *guard;
+            *seq += 1;
+            let next_seq = *seq;
+            cache.insert(
+                path.to_string(),
+                CachedTemplate {
+                    len,
+                    modified_ns,
+                    width: w,
+                    height: h,
+                    gray: Arc::clone(&gray),
+                    seq: next_seq,
+                },
+            );
+            if cache.len() > 16 {
+                if let Some(oldest) = cache.iter().min_by_key(|(_, v)| v.seq).map(|(k, _)| k.clone()) {
+                    cache.remove(&oldest);
+                }
+            }
+        }
+        Ok((gray, w, h))
     }
 
     pub fn last_capture_backend(&self) -> &'static str {
