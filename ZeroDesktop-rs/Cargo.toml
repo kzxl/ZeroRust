@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+
+members = [
+    "crates/zero-desktop-win",
+    "crates/zvision-host",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Phong Vo <phong.vo@zerouniverse.io>", "ZeroUniverse Team"]
+license = "MIT"
+repository = "https://github.com/kzxl/ZeroRust"
+categories = ["os::windows-apis", "computer-vision", "accessibility"]
+
+[workspace.dependencies]
+zero-core = { git = "https://github.com/kzxl/ZeroCore-rs.git", tag = "v0.1.0", default-features = false }
+zero-simd = { git = "https://github.com/kzxl/ZeroCore-rs.git", tag = "v0.1.0", default-features = false }
+zero-capture = { git = "https://github.com/kzxl/ZeroConn-rs.git", tag = "v0.1.0", features = ["win32-capture"] }
+zero-input = { git = "https://github.com/kzxl/ZeroConn-rs.git", tag = "v0.1.0", features = ["win32-input"] }
+zero-graphics-ffi = { git = "https://github.com/kzxl/ZeroMedia-rs.git", tag = "v0.1.0" }
+zero-desktop-win = { path = "crates/zero-desktop-win" }
+
+[profile.zext-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.zext-release.package.zero-simd]
+opt-level = 3
+
+[profile.zext-release.package.zero-graphics-ffi]
+opt-level = 3
+
+[profile.zext-release.package.zero-capture]
+opt-level = 3
+
+[profile.zext-release.package.fast_image_resize]
+opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

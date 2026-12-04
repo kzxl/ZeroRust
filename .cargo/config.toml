@@ -15,3 +15,10 @@ zero-ext-wic = { path = "ZeroMedia-rs/crates/zero-ext-wic" }
 zero-photo = { path = "ZeroMedia-rs/crates/zero-photo" }
 zero-vision = { path = "ZeroMedia-rs/crates/zero-vision" }
 zero-graphics-ffi = { path = "ZeroMedia-rs/crates/zero-graphics-ffi" }
+
+[patch."https://github.com/kzxl/ZeroConn-rs.git"]
+zero-capture = { path = "ZeroConn-rs/crates/zero-capture" }
+zero-codec = { path = "ZeroConn-rs/crates/zero-codec" }
+zero-input = { path = "ZeroConn-rs/crates/zero-input" }
+zero-tunnel = { path = "ZeroConn-rs/crates/zero-tunnel" }
+zero-zconn = { path = "ZeroConn-rs/crates/zero-zconn" }
